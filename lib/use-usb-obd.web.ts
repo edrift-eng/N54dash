@@ -8,5 +8,5 @@ export function useUsbObd(): UsbObdController {
   const refresh = useCallback(async () => undefined, []);
   const connect = useCallback(async () => false, []);
   const disconnect = useCallback(async () => undefined, []);
-  return { devices: [], status, error, refresh, connect, disconnect };
+  return { devices: [], status, error, validation: null, refresh, connect, disconnect };
 }

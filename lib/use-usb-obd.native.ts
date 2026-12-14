@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useState } from "react";
 import { SerialTransport, type USBDevice } from "react-native-serial-transport";
 
+import { validateKdcCanVehicle, type KdcanVehicleValidation } from "@/lib/kdcan-vehicle";
 import type { UsbDevice as AppUsbDevice, UsbObdController, UsbStatus } from "@/lib/usb-obd.types";
 
 function normalizeDevice(device: USBDevice): AppUsbDevice {
@@ -20,6 +21,7 @@ export function useUsbObd(): UsbObdController {
   const [devices, setDevices] = useState<AppUsbDevice[]>([]);
   const [status, setStatus] = useState<UsbStatus>("idle");
   const [error, setError] = useState<string | null>(null);
+  const [validation, setValidation] = useState<KdcanVehicleValidation | null>(null);
 
   const refresh = useCallback(async () => {
     setStatus("discovering");
@@ -38,12 +40,31 @@ export function useUsbObd(): UsbObdController {
   const connect = useCallback(async (deviceName?: string) => {
     setStatus("connecting");
     setError(null);
+    setValidation(null);
     try {
       const target = deviceName ?? devices[0]?.deviceName;
       if (!target) throw new Error("No USB adapter selected");
       const result = await transport.connect(target, 115200);
       if (!result || !result.toLowerCase().includes("connected")) throw new Error(result || "USB adapter did not open");
+
+      // Opening the transport is intentionally non-blocking. The app can
+      // continue to run while the adapter/ECU self-check is attempted.
       setStatus("transport_connected");
+      setStatus("validating");
+      void validateKdcCanVehicle(
+          (timeoutMs) => transport.rawRead(timeoutMs),
+          (bytes) => transport.write(bytes),
+        )
+        .then((validated) => {
+          setValidation(validated);
+          setStatus("vehicle_validated");
+        })
+        .catch((cause) => {
+          // Keep the serial transport open so the app remains usable. A
+          // failed self-check is reported, but it is not a connection gate.
+          setStatus("validation_failed");
+          setError(cause instanceof Error ? cause.message : "The adapter opened, but no validated BMW ECU response was received");
+        });
       return true;
     } catch (cause) {
       setStatus("error");
@@ -53,8 +74,8 @@ export function useUsbObd(): UsbObdController {
   }, [devices, transport]);
 
   const disconnect = useCallback(async () => {
-    try { await transport.disconnect(); } finally { setStatus("idle"); }
+    try { await transport.disconnect(); } finally { setValidation(null); setError(null); setStatus("idle"); }
   }, [transport]);
 
-  return { devices, status, error, refresh, connect, disconnect };
+  return { devices, status, error, validation, refresh, connect, disconnect };
 }

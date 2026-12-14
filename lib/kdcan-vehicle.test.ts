@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  createAdapterInfoProbe,
+  encodeKdcanIsoTpTelegram,
+  kdcanChecksum,
+} from "./kdcan-telegram";
+import { validateKdcCanVehicle } from "./kdcan-vehicle";
+
+function adapterResponse(type: number, version: number): Uint8Array {
+  const probe = createAdapterInfoProbe();
+  const response = new Uint8Array(probe.length + 9);
+  response.set(probe);
+  response[probe.length + 4] = (type >> 8) & 0xff;
+  response[probe.length + 5] = type & 0xff;
+  response[probe.length + 6] = (version >> 8) & 0xff;
+  response[probe.length + 7] = version & 0xff;
+  response[response.length - 1] = kdcanChecksum(response, response.length - 1, probe.length);
+  return response;
+}
+
+describe("K+DCAN vehicle validation", () => {
+  it("validates the adapter and ECU identity before returning a vehicle link", async () => {
+    const writes: Uint8Array[] = [];
+    const chunks = [
+      adapterResponse(0x0002, 0x0009).slice(0, 4),
+      adapterResponse(0x0002, 0x0009).slice(4),
+      Uint8Array.from([0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]),
+    ];
+
+    const result = await validateKdcCanVehicle(
+      async () => chunks.shift() ?? new Uint8Array(0),
+      async (bytes) => { writes.push(bytes); return bytes.length; },
+      { timeoutMs: 100 },
+    );
+
+    expect(result.vin).toBe("WBA00000000000001");
+    expect(result.adapter).toEqual({ adapterType: 0x0002, adapterVersion: 0x0009 });
+    expect(writes).toHaveLength(2);
+    expect(Array.from(writes[0])).toEqual(Array.from(createAdapterInfoProbe()));
+    expect(Array.from(writes[1])).toEqual(Array.from(encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
+      adapterType: 0x0002,
+      adapterVersion: 0x0009,
+      canTxId: 0x6f1,
+      canRxId: 0x6f9,
+      baudRate: 500000,
+      connectCheck: true,
+      disconnectAfterRequest: false,
+    })));
+  });
+
+  it("does not validate when the ECU returns a negative response", async () => {
+    const chunks = [adapterResponse(0x0002, 0x0009), Uint8Array.from([0x7f, 0x22, 0x31])];
+    await expect(validateKdcCanVehicle(
+      async () => chunks.shift() ?? new Uint8Array(0),
+      async (bytes) => bytes.length,
+      { timeoutMs: 100 },
+    )).rejects.toThrow(/rejected the VIN request/);
+  });
+});
