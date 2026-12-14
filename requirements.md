@@ -1,0 +1,26 @@
+# N54 Dash requirements
+
+## Product
+N54 Dash is an installable Android-oriented mobile app for BMW N54 owners. It is inspired by tuning dashboards but uses its own visual identity and interaction model.
+
+## Core experience
+- Display live and demo telemetry for speed, RPM, coolant temperature, intake air temperature, oil temperature, boost pressure, throttle position, AFR, STFT, LTFT and additional generic OBD-II/BMW-specific parameters.
+- Offer analogue automotive-gauge and digital display styles.
+- Allow each gauge card to be configured for parameter and display style.
+- Support metric and imperial units.
+- Provide starter presets for Street, Track and Diagnostics layouts.
+- Provide a datalogging surface that captures telemetry rows locally and can export a CSV-style log.
+- Provide a connection/setup surface for wired OBD-II, Bluetooth and Wi-Fi adapters.
+- Provide a BMW module scan surface covering DME, DSC, EGS, FRM, EPS and ACSM, not only DME.
+- Make clear in the UI when the app is showing demo data rather than a real vehicle link.
+
+## Current prototype boundary
+- The current build is a functional front-end prototype with demo telemetry and local state. Hardware transport, BMW proprietary PID decoding and module-specific fault-code transport remain integration work behind the setup and scan contracts.
+- Generic OBD-II and BMW-specific measurement names are represented in the product model, with emphasis on using BMW/N54-derived boost rather than generic MAP as the primary boost signal.
+- The app should be ready for an Android APK build from the Manus Dashboard after the source checkpoint is saved.
+
+## Interaction requirements
+- One-handed portrait flow with a clear Dashboard / Logs / Setup navigation.
+- High-contrast dark theme suitable for use in a vehicle.
+- Tap a gauge to open a compact configuration sheet.
+- Persist unit choice, adapter type, preset, and gauge style choices when practical.
