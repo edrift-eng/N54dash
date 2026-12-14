@@ -188,7 +188,7 @@ function DashboardView({
           <Text style={styles.sectionEyebrow}>LIVE SIGNAL</Text>
           <Text style={styles.heroTitle}>Boost, the right way.</Text>
           <Text style={styles.heroBody}>Primary readout uses the BMW-specific N54 signal, not generic MAP.</Text>
-          <View style={styles.heroFoot}><Pill tone="lime">{connected ? "LIVE LINK" : "DEMO STREAM"}</Pill><Text style={styles.heroFootText}>{logging ? "DATALOGGING" : "READY"}</Text></View>
+          <View style={styles.heroFoot}><Pill tone={connected ? "amber" : "neutral"}>{connected ? "USB OPEN" : "DEMO STREAM"}</Pill><Text style={styles.heroFootText}>{logging ? "DATALOGGING" : "READY"}</Text></View>
         </View>
         <N54Gauge config={hero} telemetry={telemetry} units={units} size={190} onPress={() => setSelectedGauge(hero.id)} />
       </View>
@@ -206,13 +206,13 @@ function DashboardView({
         <View style={styles.scanPanelTop}>
           <View>
             <Text style={styles.sectionEyebrow}>BMW MODULES</Text>
-            <Text style={styles.scanTitle}>{scanComplete ? "Scan complete" : "Full module scan"}</Text>
+            <Text style={styles.scanTitle}>{scanComplete ? "Demo scan complete" : "Full module scan"}</Text>
           </View>
           <Pressable onPress={onScan} style={[styles.scanButton, scanning && styles.scanButtonDisabled]} disabled={scanning}>
             <Text style={styles.scanButtonText}>{scanning ? "SCANNING" : scanComplete ? "RESCAN" : "SCAN"}</Text>
           </Pressable>
         </View>
-        <Text style={styles.scanBody}>{scanComplete ? "No active faults in the demo snapshot. Hardware scan will query BMW-specific modules." : "DME is only one story. Scan DME, DSC, EGS, FRM, EPS and ACSM together."}</Text>
+        <Text style={styles.scanBody}>{scanComplete ? "No faults are being reported because no validated ECU session is active. Hardware scan remains pending." : "DME is only one story. A validated ECU session is required to scan DME, DSC, EGS, FRM, EPS and ACSM."}</Text>
         <View style={styles.moduleRow}>{MODULES.map((module) => <View key={module} style={styles.moduleChip}><View style={[styles.moduleDot, { backgroundColor: scanComplete ? C.lime : C.muted }]} /><Text style={styles.moduleText}>{module}</Text></View>)}</View>
       </View>
 
@@ -255,7 +255,7 @@ function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, us
         {usbError ? <Text style={styles.usbError}>{usbError}</Text> : null}
       </View> : null}
       <Pressable onPress={adapter === "Wired" ? (connected ? onDisconnect : () => onUsbConnect()) : onConnect} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{connected ? "DISCONNECT USB TRANSPORT" : adapter === "Wired" ? "CONNECT K+DCAN USB" : `PAIR ${adapter.toUpperCase()} ADAPTER`}</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable>
-      <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="lime">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II</Text><Text style={styles.protocolState}>SUPPORTED</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW-specific PID</Text><Text style={[styles.protocolState, { color: C.lime }]}>PREFERRED</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW module faults</Text><Text style={styles.protocolState}>ALL MODULES</Text></View></View>
+      <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="amber">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II model</Text><Text style={styles.protocolState}>MODEL READY</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW-specific PID</Text><Text style={[styles.protocolState, { color: C.amber }]}>SESSION REQUIRED</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW module faults</Text><Text style={styles.protocolState}>PROTOCOL PENDING</Text></View></View>
       <View style={styles.setupScan}><View><Text style={styles.sectionEyebrow}>AFTER PAIRING</Text><Text style={styles.scanTitle}>Read BMW modules</Text><Text style={styles.scanBody}>DME, DSC, EGS, FRM, EPS and ACSM</Text></View><Pressable onPress={onScan} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{scanComplete ? "RESCAN" : "SCAN NOW"}</Text></Pressable></View>
       <Text style={styles.setupDisclaimer}>{connected ? "USB transport is open. Live vehicle values will begin only after BMW D-CAN/K-line ECU session negotiation succeeds." : "Demo telemetry remains active until an Android native USB transport and BMW ECU session are both connected."}</Text>
     </ScrollView>

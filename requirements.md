@@ -19,6 +19,7 @@ N54 Dash is an installable Android-oriented mobile app for BMW N54 owners. It is
 - The Android native build now has a real USB serial transport boundary for K+DCAN-style cables. It can enumerate compatible USB serial devices and open/close the selected adapter after Android USB permission is granted.
 - BMW D-CAN/K-line session negotiation, ECU polling, proprietary PID decoding and module-specific fault-code transport remain a separate protocol layer. A USB transport connection must never be shown as live vehicle telemetry by itself.
 - Generic OBD-II and BMW-specific measurement names are represented in the product model, with emphasis on using BMW/N54-derived boost rather than generic MAP as the primary boost signal.
+- The protocol layer now includes an independent BMW-FAST/D-CAN telegram codec with length/checksum validation, stream reassembly, a session state contract, N54 signal definitions, and tests. It deliberately does not send guessed proprietary job bytes: the remaining hardware integration is the adapter-specific FTDI K+DCAN framing plus validated ECU job definitions/captured fixtures.
 - The app should be ready for an Android APK build from the Manus Dashboard after the source checkpoint is saved.
 
 ## Interaction requirements
