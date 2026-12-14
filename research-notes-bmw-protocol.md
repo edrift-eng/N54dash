@@ -1,25 +1,28 @@
-# BMW K+DCAN / protocol research notes
 
-These facts were checked on 2026-12-14 while planning end-to-end connectivity.
+## Validated smart K+DCAN framing evidence (2026-12-14)
 
-- Deep OBD documentation: https://uholeschak.github.io/ediabaslib/docs/Deep_OBD_for_BMW_and_VAG.html
-  - Standard FTDI-based USB "INPA compatible" D-CAN/K-Line adapters are supported for BMW protocols.
-  - The app uses ECU files and configuration/job definitions to discover/read ECU values; it is not just generic OBD-II PID polling.
-  - FTDI USB adapter configuration includes CAN baud rate (500 kbit/100 kbit or K-Line), CAN separation time and block size.
-- EdiabasLib adapter matrix: https://github.com/uholeschak/ediabaslib/blob/master/docs/AdapterTypes.md
-  - FTDI USB supports BMW-DS2, BMW-FAST and D-CAN.
-  - BMW-DS2 covers older BMWs such as E46/E39/E53/E83/E85/E86 and requires the adapter's OBD pins 7+8 connection where applicable.
-  - BMW-FAST is the E-series successor protocol and D-CAN is used for newer E-series cars.
-  - It warns against fake FT232R chips.
-- EdiabasLib project: https://github.com/uholeschak/ediabaslib
-  - GPL-3.0 licensed .NET/Mono BMW diagnostic library.
-  - Supports D-CAN, BMW-FAST, KWP-2000 BMW, DS2 and other BMW concepts.
-  - Its Android path uses FTDI USB or Bluetooth SSP and relies on ECU files/configuration.
-  - Do not copy GPL implementation into this app without making the app's licensing strategy explicit; use the facts and design a clean-room/native protocol boundary or obtain permission.
-- Expo native-module/config plugin docs: https://docs.expo.dev/modules/config-plugin-and-native-module-tutorial/
-  - An Expo app can add Android-only native functionality through a config plugin and Expo Modules/native code, but a new native build is required.
-- USB serial transport package used in this project: https://github.com/luk3skyw4lker/react-native-serial-transport
-  - Provides Android USB serial access for FTDI, CH340, PL2303 and CP210x-style devices with an Expo config plugin.
-  - It exposes listDevices, requestPermission, connect, read/rawRead, write, flush and disconnect.
+The supplied Deep OBD arm64 native libraries were statically inspected. `lib_EdiabasLib.dll.so` contains strings for `AdapterInfo`, `CanRxId`, `CAN_PROT_TP2`, `QISOTP`, `RIsoTp`, `KLINEF1_PARITY_*`, `FAST_SERIAL8`, `DTR_DSR`, `RTS_CTS`, and baud/protocol metadata. `lib_BmwDeepObd.dll.so` contains `Ftdi`, `raw_telegrams`, and Ediabas adapter/session terms. The AOT ELF files are stripped and do not expose a dependable readable method body or a complete byte contract. MHD's arm64 split similarly exposes FTDI/D2xx bindings but not readable BMW protocol implementation. These artifacts corroborate the architecture but are not copied into N54 Dash.
 
-Conclusion: a real end-to-end BMW implementation needs a BMW protocol/session layer above USB serial, plus ECU files or a well-scoped N54 job/PID map. Opening the serial port alone is not enough to read N54 data or all BMW module faults.
+The exact smart-adapter telegram contract is corroborated by the public EdiabasX serial implementation, which is an independent source-level interoperability reference:
+
+- Serial interface README: https://github.com/emdzej/ediabasx/blob/main/packages/interface-serial/README.md
+- Telegram implementation: https://raw.githubusercontent.com/emdzej/ediabasx/main/packages/interface-serial/src/kdcan/telegram.ts
+- Constants: https://raw.githubusercontent.com/emdzej/ediabasx/main/packages/interface-serial/src/kdcan/constants.ts
+- Adapter-info handshake: https://raw.githubusercontent.com/emdzej/ediabasx/main/packages/interface-serial/src/kdcan/adapterInfo.ts
+- D-CAN session: https://raw.githubusercontent.com/emdzej/ediabasx/main/packages/interface-serial/src/kdcan/dcan.ts
+- Byte fixtures: https://raw.githubusercontent.com/emdzej/ediabasx/main/packages/interface-serial/src/kdcan/__tests__/telegram.spec.ts
+- D-CAN fixtures: https://raw.githubusercontent.com/emdzej/ediabasx/main/packages/interface-serial/src/kdcan/__tests__/dcan.spec.ts
+
+Verified contract facts:
+
+1. The USB/FTDI command UART is kept at 115200 baud, 8 data bits, no parity, 1 stop bit. The vehicle-side baud is selected inside the adapter telegram; it is not the USB UART baud.
+2. The adapter-info probe for type/version is `82 F1 F1 FD FD <additive checksum>`. The checksum is the low byte of the additive sum. A valid response echoes the probe and carries a response telegram containing adapter type and firmware version. N54 Dash now parses this response and refuses to select smart ISO-TP without the discovered capability.
+3. Smart CAN ISO-TP requires adapter type >= `0x0002` and firmware >= `0x0009` in the corroborated implementation. The extended CAN telegram begins `00 03`, uses protocol `0x02` for ISO-TP, uses `0x01` for 500 kbit/s or `0x09` for 100 kbit/s, carries flags (no echo `0x01`, CAN error reporting `0x02`, optional bus check `0x04`, optional disconnect `0x08`), then 11-bit CAN TX/RX IDs, a big-endian payload length, the unsegmented diagnostic payload, and a final additive checksum.
+4. The validated fixture for a 500 kbit/s ISO-TP request with TX ID `0x6F1`, RX ID `0x6F9`, disconnect enabled, and payload `22 F1 90` is:
+   `00 03 02 01 0B 00 00 06 F1 06 F9 00 03 22 F1 90 AD`.
+5. The adapter performs ISO-TP segmentation/reassembly for the selected CAN IDs. The bytes supplied as the payload are the diagnostic/UDS request, not an invented BMW-FAST short frame. Response handling must still be implemented against the actual adapter response behavior and a physical-cable fixture before publishing live telemetry.
+6. Legacy K-line/DS2 has a different path: adapter telegrams use `00 00` or `00 02` headers and configure vehicle-side baud/parity/fast-init flags. It must not be conflated with N54 D-CAN.
+
+N54 Dash implementation: `lib/kdcan-telegram.ts` and `lib/kdcan-telegram.test.ts` contain a clean-room codec and tests for the adapter-info probe/response and extended ISO-TP telegram. No EdiabasLib, EdiabasX, MHD, ECU binaries, or proprietary source code is bundled.
+
+Licensing note: EdiabasLib is GPL-3.0, while EdiabasX's public repository identifies its serial package as PolyForm Noncommercial 1.0. N54 Dash uses only documented wire-format facts and independently written code; any future dependency adoption requires an explicit license review.
