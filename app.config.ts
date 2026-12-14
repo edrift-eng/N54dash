@@ -107,6 +107,12 @@ const config: ExpoConfig = {
     "expo-asset",
     "expo-router",
     [
+      "react-native-serial-transport",
+      {
+        vendorIds: [1027, 6790, 1659, 4292],
+      },
+    ],
+    [
       "expo-audio",
       {
         microphonePermission: "Allow $(PRODUCT_NAME) to access your microphone.",
