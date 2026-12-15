@@ -149,7 +149,8 @@ async function readUntil<T>(
   }
 
   const observed = buffer.length > 0 ? ` Observed ${hex(buffer.slice(-64))}.` : " No response bytes were received.";
-  throw new KdcanVehicleValidationError(`${label} timed out; no validated response was received.${observed}`);
+  const echoOnly = buffer.length >= 2 && buffer[0] === 0x00 && buffer[1] === 0x03 && !buffer.includes(0x62) && !buffer.includes(0x7f);
+  throw new KdcanVehicleValidationError(`${label} timed out; ${echoOnly ? "the adapter echoed the request but no ECU CAN response was received" : "no validated response was received"}.${observed}`);
 }
 
 /**

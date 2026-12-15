@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   Modal,
   Platform,
@@ -300,6 +300,7 @@ export default function HomeScreen() {
   const usb = useUsbObd();
   const { devices: usbDevices, status: usbStatus, error: usbError, validation, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
   const connected = usbStatus === "transport_connected" || usbStatus === "validating" || usbStatus === "vehicle_validated" || usbStatus === "validation_failed";
+  const usbDiscoveryAttempted = useRef(false);
 
   useEffect(() => {
     AsyncStorage.multiGet(["n54dash.units", "n54dash.preset", "n54dash.gauges", "n54dash.adapter"]).then((values) => {
@@ -318,7 +319,14 @@ export default function HomeScreen() {
   useEffect(() => { AsyncStorage.setItem("n54dash.adapter", adapter).catch(() => undefined); }, [adapter]);
 
   useEffect(() => {
-    if (screen === "setup" && adapter === "Wired" && usbStatus === "idle") refreshUsb();
+    if (screen !== "setup" || adapter !== "Wired") {
+      usbDiscoveryAttempted.current = false;
+      return;
+    }
+    if (!usbDiscoveryAttempted.current && usbStatus === "idle") {
+      usbDiscoveryAttempted.current = true;
+      void refreshUsb();
+    }
   }, [adapter, refreshUsb, screen, usbStatus]);
 
   useEffect(() => {
