@@ -26,3 +26,9 @@ Verified contract facts:
 N54 Dash implementation: `lib/kdcan-telegram.ts` and `lib/kdcan-telegram.test.ts` contain a clean-room codec and tests for the adapter-info probe/response and extended ISO-TP telegram. No EdiabasLib, EdiabasX, MHD, ECU binaries, or proprietary source code is bundled.
 
 Licensing note: EdiabasLib is GPL-3.0, while EdiabasX's public repository identifies its serial package as PolyForm Noncommercial 1.0. N54 Dash uses only documented wire-format facts and independently written code; any future dependency adoption requires an explicit license review.
+
+## CAFlash N54 comparison (2026-12-15)
+
+The user supplied CAFlash N54 3.24 base and arm64 APKs. Static inspection of the arm64 NativeAOT library (`libCAFlashN54.so`) found a direct FTDI USB implementation rather than a reusable managed protocol library. Relevant symbols/strings include `FtdiDeviceManager`, `UsbPermissionReceiver`, `FTDI_VENDOR_ID`, `ConfigureFtdi`, `EnqueueFtdiPayload`, `CANINTERFACE`, `CANStart`, `CANStop`, `CANSend`, `CANSendRead`, and explicit FTDI requests `FTDI_SIO_RESET`, `FTDI_SIO_SET_FLOW_CTRL`, `FTDI_SIO_SET_BAUD_RATE`, `FTDI_SIO_SET_DATA`, `FTDI_SIO_SET_LATENCY_TIMER`, `FTDI_SIO_SET_BITMODE`, `FTDI_SIO_RESET_PURGE_RX`, and `FTDI_SIO_RESET_PURGE_TX`.
+
+The native AOT image does not expose a dependable readable method body or a complete custom CAN byte contract. The public CAFlash product documentation confirms support for USB K+DCAN, MHD WiFi, and Thor WiFi, but does not publish the proprietary CAFlash transport implementation. N54 Dash therefore does not copy CAFlash code, binaries, or undocumented protocol bytes. The actionable clean-room interoperability detail is startup sequencing: before the adapter-info probe, N54 Dash now flushes the serial queue and asserts DTR/RTS, matching the observable FTDI initialization behavior. The K+DCAN smart telegram codec remains based on the independently validated documented wire contract above.

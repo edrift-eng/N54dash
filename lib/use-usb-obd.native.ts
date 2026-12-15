@@ -51,10 +51,18 @@ export function useUsbObd(): UsbObdController {
       // continue to run while the adapter/ECU self-check is attempted.
       setStatus("transport_connected");
       setStatus("validating");
-      void validateKdcCanVehicle(
+      void (async () => {
+        // CAFlash's FTDI path explicitly starts with device-level reset/purge
+        // and asserts both modem-control lines. The serial package exposes
+        // the portable equivalent; do it before sending the first probe.
+        await transport.flush();
+        await transport.setDTR(true);
+        await transport.setRTS(true);
+        return validateKdcCanVehicle(
           (timeoutMs) => transport.rawRead(timeoutMs),
           (bytes) => transport.write(bytes),
-        )
+        );
+      })()
         .then((validated) => {
           setValidation(validated);
           setStatus("vehicle_validated");
