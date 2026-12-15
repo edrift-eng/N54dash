@@ -62,24 +62,63 @@ function extractVin(payload: Uint8Array): string {
   return vin;
 }
 
+function decodeIsoTpPayload(bytes: Uint8Array): Uint8Array | null {
+  if (bytes.length === 0) return null;
+  if (bytes[0] === 0x62 || bytes[0] === 0x7f) return bytes;
+
+  const frameType = bytes[0] & 0xf0;
+  if (frameType === 0x00) {
+    const payloadLength = bytes[0] & 0x0f;
+    return bytes.length >= payloadLength + 1 ? bytes.slice(1, payloadLength + 1) : null;
+  }
+
+  if (frameType !== 0x10 || bytes.length < 2) return null;
+  const payloadLength = ((bytes[0] & 0x0f) << 8) | bytes[1];
+  if (payloadLength === 0) return null;
+
+  const payload = new Uint8Array(payloadLength);
+  let payloadOffset = Math.min(6, payloadLength);
+  payload.set(bytes.slice(2, 2 + payloadOffset));
+  let frameOffset = 2 + payloadOffset;
+  let sequence = 1;
+  while (payloadOffset < payloadLength) {
+    if (frameOffset >= bytes.length || (bytes[frameOffset] & 0xf0) !== 0x20 || (bytes[frameOffset] & 0x0f) !== sequence) return null;
+    const count = Math.min(7, payloadLength - payloadOffset);
+    payload.set(bytes.slice(frameOffset + 1, frameOffset + 1 + count), payloadOffset);
+    payloadOffset += count;
+    frameOffset += 8;
+    sequence = (sequence + 1) & 0x0f;
+  }
+  return payload;
+}
+
 function extractPayload(buffer: Uint8Array): Uint8Array | null {
   if (buffer.length === 0) return null;
 
   // Smart adapters normally return the ISO-TP diagnostic payload directly. A
   // few firmwares return the same CAN telegram wrapper used for requests, so
   // accept and validate that documented form too.
-  if (buffer[0] === 0x00 && (buffer[1] === 0x01 || buffer[1] === 0x03)) {
-    if (buffer.length < 13) return null;
-    const payloadLength = buffer[1] === 0x03
-      ? (buffer[11] << 8) | buffer[12]
-      : (buffer[8] << 8) | buffer[9];
-    const payloadOffset = buffer[1] === 0x03 ? 13 : 10;
-    const frameLength = payloadOffset + payloadLength + 1;
-    if (frameLength > MAX_FRAME_LENGTH || buffer.length < frameLength) return null;
-    return decodeKdcanCanTelegram(buffer.slice(0, frameLength)).payload;
+  for (let offset = 0; offset < buffer.length - 1; offset += 1) {
+    if (buffer[offset] !== 0x00 || (buffer[offset + 1] !== 0x01 && buffer[offset + 1] !== 0x03)) continue;
+    const extended = buffer[offset + 1] === 0x03;
+    const headerLength = extended ? 13 : 10;
+    if (buffer.length - offset < headerLength) continue;
+    const payloadLength = extended
+      ? (buffer[offset + 11] << 8) | buffer[offset + 12]
+      : (buffer[offset + 8] << 8) | buffer[offset + 9];
+    const frameLength = headerLength + payloadLength + 1;
+    if (frameLength > MAX_FRAME_LENGTH || buffer.length - offset < frameLength) continue;
+    try {
+      return decodeIsoTpPayload(decodeKdcanCanTelegram(buffer.slice(offset, offset + frameLength)).payload);
+    } catch {
+      // A coincidental 00 01/03 in an echo or status prefix is not the ECU response.
+    }
   }
 
-  if (buffer[0] === 0x62 || buffer[0] === 0x7f) return buffer;
+  for (let offset = 0; offset < buffer.length; offset += 1) {
+    const candidate = decodeIsoTpPayload(buffer.slice(offset));
+    if (candidate && (candidate[0] === 0x62 || candidate[0] === 0x7f)) return candidate;
+  }
   return null;
 }
 
