@@ -14,7 +14,7 @@ env:
 
 jobs:
   build-apk:
-    name: Build Android debug APK
+    name: Build Android release APK
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -49,14 +49,14 @@ jobs:
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 
-      - name: Build debug APK
+      - name: Build release APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: n54-dash-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: n54-dash-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
           retention-days: 14
