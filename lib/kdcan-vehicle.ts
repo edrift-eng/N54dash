@@ -50,6 +50,10 @@ function ascii(bytes: Uint8Array): string {
   return Array.from(bytes, (value) => String.fromCharCode(value)).join("");
 }
 
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join(" ");
+}
+
 function extractVin(payload: Uint8Array): string {
   if (payload.length < 20 || payload[0] !== 0x62 || payload[1] !== 0xf1 || payload[2] !== 0x90) {
     throw new KdcanVehicleValidationError("ECU returned an unexpected response to VIN request");
@@ -64,7 +68,8 @@ function extractVin(payload: Uint8Array): string {
 
 function decodeIsoTpPayload(bytes: Uint8Array): Uint8Array | null {
   if (bytes.length === 0) return null;
-  if (bytes[0] === 0x62 || bytes[0] === 0x7f) return bytes;
+  if (bytes[0] === 0x62) return bytes.length >= 20 ? bytes.slice(0, 20) : null;
+  if (bytes[0] === 0x7f) return bytes.length >= 3 ? bytes.slice(0, 3) : null;
 
   const frameType = bytes[0] & 0xf0;
   if (frameType === 0x00) {
@@ -143,7 +148,8 @@ async function readUntil<T>(
     if (parsed !== null) return parsed;
   }
 
-  throw new KdcanVehicleValidationError(`${label} timed out; no validated response was received`);
+  const observed = buffer.length > 0 ? ` Observed ${hex(buffer.slice(-64))}.` : " No response bytes were received.";
+  throw new KdcanVehicleValidationError(`${label} timed out; no validated response was received.${observed}`);
 }
 
 /**
