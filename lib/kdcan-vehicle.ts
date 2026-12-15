@@ -13,6 +13,7 @@ export type KdcanByteWriter = (bytes: Uint8Array<ArrayBufferLike>) => Promise<nu
 
 export type KdcanVehicleValidation = {
   adapter: KdcanAdapterInfo;
+  adapterHandshake: "confirmed" | "fallback";
   usbBaudRate: number;
   canBaudRate: 500000 | 100000;
   canTxId: number;
@@ -130,14 +131,26 @@ export async function validateKdcCanVehicle(
 
   try {
     await writer(createAdapterInfoProbe());
-    const adapter = await readUntil(
-      reader,
-      (buffer) => buffer.length >= ADAPTER_INFO_LENGTH
-        ? decodeAdapterInfoResponse(buffer.slice(0, ADAPTER_INFO_LENGTH))
-        : null,
-      timeoutMs,
-      "K+DCAN adapter-info response",
-    );
+    let adapter: KdcanAdapterInfo;
+    let adapterHandshake: KdcanVehicleValidation["adapterHandshake"];
+    try {
+      adapter = await readUntil(
+        reader,
+        (buffer) => buffer.length >= ADAPTER_INFO_LENGTH
+          ? decodeAdapterInfoResponse(buffer.slice(0, ADAPTER_INFO_LENGTH))
+          : null,
+        timeoutMs,
+        "K+DCAN adapter-info response",
+      );
+      adapterHandshake = "confirmed";
+    } catch {
+      // Some FTDI K+DCAN cables used by tuning applications do not implement
+      // the optional adapter-info exchange, yet still accept the documented
+      // extended CAN telegram. Try that path rather than treating the cable
+      // as unusable. The ECU response remains mandatory for validation.
+      adapter = { adapterType: 0x0002, adapterVersion: 0x0009 };
+      adapterHandshake = "fallback";
+    }
 
     const request = encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
       adapterType: adapter.adapterType,
@@ -158,6 +171,7 @@ export async function validateKdcCanVehicle(
 
     return {
       adapter,
+      adapterHandshake,
       usbBaudRate: KDCAN_USB_BAUD_RATE,
       canBaudRate,
       canTxId,

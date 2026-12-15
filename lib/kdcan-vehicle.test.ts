@@ -36,6 +36,7 @@ describe("K+DCAN vehicle validation", () => {
 
     expect(result.vin).toBe("WBA00000000000001");
     expect(result.adapter).toEqual({ adapterType: 0x0002, adapterVersion: 0x0009 });
+    expect(result.adapterHandshake).toBe("confirmed");
     expect(writes).toHaveLength(2);
     expect(Array.from(writes[0])).toEqual(Array.from(createAdapterInfoProbe()));
     expect(Array.from(writes[1])).toEqual(Array.from(encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
@@ -56,5 +57,28 @@ describe("K+DCAN vehicle validation", () => {
       async (bytes) => bytes.length,
       { timeoutMs: 100 },
     )).rejects.toThrow(/rejected the VIN request/);
+  });
+
+  it("tries the CAN request when a cable omits the optional adapter-info response", async () => {
+    const writes: Uint8Array[] = [];
+    let firstRead = true;
+    const vinResponse = Uint8Array.from([0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]);
+
+    const result = await validateKdcCanVehicle(
+      async () => {
+        if (firstRead) {
+          firstRead = false;
+          await new Promise((resolve) => setTimeout(resolve, 6));
+          return new Uint8Array(0);
+        }
+        return vinResponse;
+      },
+      async (bytes) => { writes.push(bytes); return bytes.length; },
+      { timeoutMs: 5 },
+    );
+
+    expect(result.adapterHandshake).toBe("fallback");
+    expect(result.vin).toBe("WBA00000000000001");
+    expect(writes).toHaveLength(2);
   });
 });
