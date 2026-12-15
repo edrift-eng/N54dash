@@ -17,7 +17,9 @@ export type UsbObdController = {
   status: UsbStatus;
   error: string | null;
   validation: KdcanVehicleValidation | null;
+  diagnostics: string[];
   refresh: () => Promise<void>;
   connect: (deviceName?: string) => Promise<boolean>;
   disconnect: () => Promise<void>;
+  clearDiagnostics: () => void;
 };

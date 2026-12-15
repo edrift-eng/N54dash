@@ -1,4 +1,5 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as Clipboard from "expo-clipboard";
 import { useEffect, useState } from "react";
 import {
   Modal,
@@ -241,7 +242,14 @@ function LogsView({ units, rows, logging, onToggleLogging, onExport }: { units: 
   );
 }
 
-function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, usbStatus, usbDevices, usbError, validation, onRefreshUsb, onUsbConnect, scanComplete, onScan }: { adapter: AdapterType; setAdapter: (adapter: AdapterType) => void; connected: boolean; onConnect: () => void; onDisconnect: () => void; usbStatus: UsbStatus; usbDevices: UsbDevice[]; usbError: string | null; validation: KdcanVehicleValidation | null; onRefreshUsb: () => void; onUsbConnect: (deviceName?: string) => void; scanComplete: boolean; onScan: () => void }) {
+function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, usbStatus, usbDevices, usbError, validation, diagnostics, clearDiagnostics, onRefreshUsb, onUsbConnect, scanComplete, onScan }: { adapter: AdapterType; setAdapter: (adapter: AdapterType) => void; connected: boolean; onConnect: () => void; onDisconnect: () => void; usbStatus: UsbStatus; usbDevices: UsbDevice[]; usbError: string | null; validation: KdcanVehicleValidation | null; diagnostics: string[]; clearDiagnostics: () => void; onRefreshUsb: () => void; onUsbConnect: (deviceName?: string) => void; scanComplete: boolean; onScan: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const copyDiagnostics = async () => {
+    const report = ["N54 Dash USB diagnostics", `status=${usbStatus}`, `error=${usbError ?? "none"}`, ...diagnostics].join("\n");
+    await Clipboard.setStringAsync(report);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 1800);
+  };
   return (
     <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
       <View style={styles.headerRow}><View><Text style={styles.overline}>ADAPTER & ECU ACCESS</Text><Text style={styles.pageTitle}>Setup</Text></View><Pill tone={usbStatus === "vehicle_validated" ? "lime" : "amber"}>{usbStatus === "vehicle_validated" ? "ECU VALIDATED" : connected ? "USB OPEN" : "NOT LINKED"}</Pill></View>
@@ -257,6 +265,7 @@ function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, us
         {validation ? <Text style={styles.usbDeviceMeta}>VIN {validation.vin} · adapter {validation.adapterHandshake === "fallback" ? "CAN fallback" : `0x${validation.adapter.adapterType.toString(16).padStart(4, "0").toUpperCase()}`} · firmware 0x{validation.adapter.adapterVersion.toString(16).padStart(4, "0").toUpperCase()}</Text> : null}
       </View> : null}
       <Pressable onPress={adapter === "Wired" ? (connected ? onDisconnect : () => onUsbConnect()) : onConnect} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{connected ? "DISCONNECT USB TRANSPORT" : adapter === "Wired" ? "CONNECT K+DCAN USB" : `PAIR ${adapter.toUpperCase()} ADAPTER`}</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable>
+      {adapter === "Wired" ? <View style={styles.diagnosticsPanel}><View style={styles.protocolTop}><View><Text style={styles.sectionEyebrow}>TROUBLESHOOTING</Text><Text style={styles.scanTitle}>USB diagnostics</Text></View><Text style={styles.usbDeviceMeta}>{diagnostics.length} events</Text></View><Text style={styles.diagnosticsHint}>Copy this report after a failed attempt and paste it into the support chat.</Text><View style={styles.diagnosticsBox}><Text selectable style={styles.diagnosticsText}>{diagnostics.length ? diagnostics.slice(-40).join("\n") : "No USB events yet. Tap Refresh, then connect the cable."}</Text></View><View style={styles.diagnosticsActions}><Pressable onPress={copyDiagnostics} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{copied ? "COPIED" : "COPY DIAGNOSTICS"}</Text></Pressable><Pressable onPress={clearDiagnostics} style={styles.clearDiagnosticsButton}><Text style={styles.clearDiagnosticsText}>CLEAR</Text></Pressable></View></View> : null}
       <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="amber">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II model</Text><Text style={styles.protocolState}>MODEL READY</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW-specific PID</Text><Text style={[styles.protocolState, { color: C.amber }]}>SESSION REQUIRED</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW module faults</Text><Text style={styles.protocolState}>PROTOCOL PENDING</Text></View></View>
       <View style={styles.setupScan}><View><Text style={styles.sectionEyebrow}>AFTER PAIRING</Text><Text style={styles.scanTitle}>Read BMW modules</Text><Text style={styles.scanBody}>DME, DSC, EGS, FRM, EPS and ACSM</Text></View><Pressable onPress={onScan} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{scanComplete ? "RESCAN" : "SCAN NOW"}</Text></Pressable></View>
       <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The adapter and ECU identity response are validated. Live N54 measurement jobs and module scans remain gated until each BMW request/response mapping is validated." : connected ? "USB transport is open, but no validated ECU response has been received. Demo telemetry remains active." : "Demo telemetry remains active until an Android native USB transport and BMW ECU session are both connected."}</Text>
@@ -354,7 +363,7 @@ export default function HomeScreen() {
   const body = screen === "logs"
     ? <LogsView units={units} rows={rows} logging={logging} onToggleLogging={() => setLogging((previous) => !previous)} onExport={exportLog} />
     : screen === "setup"
-      ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanComplete={scanComplete} onScan={runScan} />
+      ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} diagnostics={usb.diagnostics} clearDiagnostics={usb.clearDiagnostics} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanComplete={scanComplete} onScan={runScan} />
       : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanning} scanComplete={scanComplete} onScan={runScan} />;
 
   return (
@@ -499,6 +508,13 @@ const styles = StyleSheet.create({
   usbConnectButtonText: { color: C.bg, fontSize: 8, fontWeight: "900", letterSpacing: 0.6 },
   usbEmpty: { color: C.muted, fontSize: 10, lineHeight: 15 },
   usbError: { color: C.amber, fontSize: 10, lineHeight: 15 },
+  diagnosticsPanel: { backgroundColor: C.panel, borderColor: C.border, borderWidth: 1, borderRadius: 14, padding: 13, gap: 9 },
+  diagnosticsHint: { color: C.muted, fontSize: 10, lineHeight: 15 },
+  diagnosticsBox: { backgroundColor: "#0A0C0B", borderColor: C.border, borderWidth: 1, borderRadius: 9, padding: 9, maxHeight: 220 },
+  diagnosticsText: { color: "#B8C5BA", fontSize: 9, lineHeight: 14, fontVariant: ["tabular-nums"] },
+  diagnosticsActions: { flexDirection: "row", alignItems: "center", gap: 10 },
+  clearDiagnosticsButton: { paddingHorizontal: 8, paddingVertical: 9 },
+  clearDiagnosticsText: { color: C.muted, fontSize: 9, fontWeight: "900", letterSpacing: 0.7 },
   setupDisclaimer: { color: "#66706A", fontSize: 10, lineHeight: 15, paddingBottom: 2 },
   modalBackdrop: { flex: 1, justifyContent: "flex-end", backgroundColor: "#00000088" },
   modalSheet: { backgroundColor: C.panel, borderTopLeftRadius: 24, borderTopRightRadius: 24, borderColor: C.border, borderWidth: 1, padding: 18, gap: 13 },

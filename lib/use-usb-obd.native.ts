@@ -16,35 +16,49 @@ function normalizeDevice(device: USBDevice): AppUsbDevice {
   };
 }
 
+function hex(bytes: Uint8Array): string {
+  return Array.from(bytes, (value) => value.toString(16).padStart(2, "0")).join(" ");
+}
+
 export function useUsbObd(): UsbObdController {
   const transport = useMemo(() => new SerialTransport(), []);
   const [devices, setDevices] = useState<AppUsbDevice[]>([]);
   const [status, setStatus] = useState<UsbStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [validation, setValidation] = useState<KdcanVehicleValidation | null>(null);
+  const [diagnostics, setDiagnostics] = useState<string[]>([]);
   const connectedRef = useRef(false);
   const connectingRef = useRef(false);
 
+  const addDiagnostic = useCallback((message: string) => {
+    const time = new Date().toISOString().slice(11, 23);
+    setDiagnostics((previous) => [...previous, `${time} ${message}`].slice(-200));
+  }, []);
+
   const refresh = useCallback(async () => {
+    addDiagnostic("USB discovery started");
     setStatus("discovering");
     setError(null);
     try {
       const found = await transport.listDevices();
       setDevices(found.map(normalizeDevice));
+      addDiagnostic(`USB discovery found ${found.length} device(s)${found.length ? `: ${found.map((device) => `${device.vendorId.toString(16).padStart(4, "0")}:${device.productId.toString(16).padStart(4, "0")}`).join(", ")}` : ""}`);
       setStatus("idle");
       if (found.length === 0) setError("No USB serial device found. Connect the K+DCAN cable with a USB-OTG adapter, then refresh.");
     } catch (cause) {
+      addDiagnostic(`USB discovery error: ${cause instanceof Error ? cause.message : String(cause)}`);
       setStatus("error");
       setError(cause instanceof Error ? cause.message : "USB discovery failed");
     }
-  }, [transport]);
+  }, [addDiagnostic, transport]);
 
   const connect = useCallback(async (deviceName?: string) => {
-    // The Android serial module rejects a second connect() while its port is
-    // open. Treat repeated taps as idempotent instead of surfacing that
-    // implementation error to the user.
-    if (connectedRef.current || connectingRef.current) return true;
+    if (connectedRef.current || connectingRef.current) {
+      addDiagnostic("Duplicate USB connect ignored; transport is already open or connecting");
+      return true;
+    }
     connectingRef.current = true;
+    addDiagnostic(`USB connect requested${deviceName ? ` for ${deviceName}` : ""}`);
     setStatus("connecting");
     setError(null);
     setValidation(null);
@@ -54,48 +68,64 @@ export function useUsbObd(): UsbObdController {
       const result = await transport.connect(target, 115200);
       if (!result || !result.toLowerCase().includes("connected")) throw new Error(result || "USB adapter did not open");
       connectedRef.current = true;
+      addDiagnostic(`USB serial open succeeded at 115200 8N1: ${result}`);
 
-      // Opening the transport is intentionally non-blocking. The app can
-      // continue to run while the adapter/ECU self-check is attempted.
       setStatus("transport_connected");
       setStatus("validating");
       void (async () => {
-        // CAFlash's FTDI path explicitly starts with device-level reset/purge
-        // and asserts both modem-control lines. The serial package exposes
-        // the portable equivalent; do it before sending the first probe.
         await transport.flush();
+        addDiagnostic("Serial queue flushed; asserting DTR/RTS");
         await transport.setDTR(true);
         await transport.setRTS(true);
-        return validateKdcCanVehicle(
-          (timeoutMs) => transport.rawRead(timeoutMs),
-          (bytes) => transport.write(bytes),
-        );
+        const read = async (timeoutMs: number) => {
+          const bytes = await transport.rawRead(timeoutMs);
+          if (bytes.length) addDiagnostic(`READ ${bytes.length} byte(s): ${hex(bytes)}`);
+          return bytes;
+        };
+        const write = async (bytes: Uint8Array<ArrayBufferLike>) => {
+          addDiagnostic(`WRITE ${bytes.length} byte(s): ${hex(bytes)}`);
+          const written = await transport.write(bytes);
+          addDiagnostic(`WRITE complete: ${written} byte(s)`);
+          return written;
+        };
+        return validateKdcCanVehicle(read, write);
       })()
         .then((validated) => {
+          addDiagnostic(`ECU validated; VIN ${validated.vin}; adapter handshake ${validated.adapterHandshake}`);
           setValidation(validated);
           setStatus("vehicle_validated");
         })
         .catch((cause) => {
-          // Keep the serial transport open so the app remains usable. A
-          // failed self-check is reported, but it is not a connection gate.
+          addDiagnostic(`Validation error: ${cause instanceof Error ? cause.message : String(cause)}`);
           setStatus("validation_failed");
           setError(cause instanceof Error ? cause.message : "The adapter opened, but no validated BMW ECU response was received");
         });
       return true;
     } catch (cause) {
       connectedRef.current = false;
+      addDiagnostic(`USB connect error: ${cause instanceof Error ? cause.message : String(cause)}`);
       setStatus("error");
       setError(cause instanceof Error ? cause.message : "Unable to open the USB serial adapter");
       return false;
     } finally {
       connectingRef.current = false;
     }
-  }, [devices, transport]);
+  }, [addDiagnostic, devices, transport]);
 
   const disconnect = useCallback(async () => {
     connectedRef.current = false;
-    try { await transport.disconnect(); } finally { setValidation(null); setError(null); setStatus("idle"); }
-  }, [transport]);
+    addDiagnostic("USB disconnect requested");
+    try {
+      await transport.disconnect();
+      addDiagnostic("USB transport disconnected");
+    } catch (cause) {
+      addDiagnostic(`USB disconnect error: ${cause instanceof Error ? cause.message : String(cause)}`);
+    } finally {
+      setValidation(null);
+      setError(null);
+      setStatus("idle");
+    }
+  }, [addDiagnostic, transport]);
 
-  return { devices, status, error, validation, refresh, connect, disconnect };
+  return { devices, status, error, validation, diagnostics, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
 }
