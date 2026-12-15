@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import { SerialTransport, type USBDevice } from "react-native-serial-transport";
 
 import { validateKdcCanVehicle, type KdcanVehicleValidation } from "@/lib/kdcan-vehicle";
@@ -22,6 +22,8 @@ export function useUsbObd(): UsbObdController {
   const [status, setStatus] = useState<UsbStatus>("idle");
   const [error, setError] = useState<string | null>(null);
   const [validation, setValidation] = useState<KdcanVehicleValidation | null>(null);
+  const connectedRef = useRef(false);
+  const connectingRef = useRef(false);
 
   const refresh = useCallback(async () => {
     setStatus("discovering");
@@ -38,6 +40,11 @@ export function useUsbObd(): UsbObdController {
   }, [transport]);
 
   const connect = useCallback(async (deviceName?: string) => {
+    // The Android serial module rejects a second connect() while its port is
+    // open. Treat repeated taps as idempotent instead of surfacing that
+    // implementation error to the user.
+    if (connectedRef.current || connectingRef.current) return true;
+    connectingRef.current = true;
     setStatus("connecting");
     setError(null);
     setValidation(null);
@@ -46,6 +53,7 @@ export function useUsbObd(): UsbObdController {
       if (!target) throw new Error("No USB adapter selected");
       const result = await transport.connect(target, 115200);
       if (!result || !result.toLowerCase().includes("connected")) throw new Error(result || "USB adapter did not open");
+      connectedRef.current = true;
 
       // Opening the transport is intentionally non-blocking. The app can
       // continue to run while the adapter/ECU self-check is attempted.
@@ -75,13 +83,17 @@ export function useUsbObd(): UsbObdController {
         });
       return true;
     } catch (cause) {
+      connectedRef.current = false;
       setStatus("error");
       setError(cause instanceof Error ? cause.message : "Unable to open the USB serial adapter");
       return false;
+    } finally {
+      connectingRef.current = false;
     }
   }, [devices, transport]);
 
   const disconnect = useCallback(async () => {
+    connectedRef.current = false;
     try { await transport.disconnect(); } finally { setValidation(null); setError(null); setStatus("idle"); }
   }, [transport]);
 
