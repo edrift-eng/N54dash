@@ -1,5 +1,7 @@
 import {
   createAdapterInfoProbe,
+  createIgnitionStatusProbe,
+  decodeIgnitionStatusResponse,
   decodeAdapterInfoResponse,
   decodeKdcanCanTelegram,
   encodeKdcanIsoTpTelegram,
@@ -176,6 +178,22 @@ export async function validateKdcCanVehicle(
   const canBaudRate = options.canBaudRate ?? DEFAULT_CAN_BAUD;
 
   try {
+    // The reference K+DCAN initialization sequence first asks for ignition
+    // status. It wakes/selects the CAN path on adapters that do not answer the
+    // later capability probe until this exchange has completed. This probe is
+    // optional so older cable firmware can still use the fallback path.
+    try {
+      await writer(createIgnitionStatusProbe());
+      const ignitionStatus = await readUntil(
+        reader,
+        (buffer) => buffer.length >= 12 ? decodeIgnitionStatusResponse(buffer.slice(0, 12)) : null,
+        Math.min(750, timeoutMs),
+        "K+DCAN ignition-status response",
+      );
+      void ignitionStatus;
+    } catch {
+      // Continue with the capability probe/fallback when ignition status is unavailable.
+    }
     await writer(createAdapterInfoProbe());
     let adapter: KdcanAdapterInfo;
     let adapterHandshake: KdcanVehicleValidation["adapterHandshake"];
@@ -204,7 +222,7 @@ export async function validateKdcCanVehicle(
       canTxId,
       canRxId,
       baudRate: canBaudRate,
-      connectCheck: true,
+      connectCheck: false,
       disconnectAfterRequest: false,
     });
     await writer(request);

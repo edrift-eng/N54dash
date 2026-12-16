@@ -122,6 +122,25 @@ export function createAdapterInfoProbe(): Uint8Array {
   return probe;
 }
 
+/** Optional ignition/status probe used to wake and select the adapter CAN path. */
+export function createIgnitionStatusProbe(): Uint8Array {
+  const probe = Uint8Array.from([0x82, 0xf1, 0xf1, 0xfe, 0xfe, 0x00]);
+  probe[probe.length - 1] = kdcanChecksum(probe, probe.length - 1);
+  return probe;
+}
+
+export function decodeIgnitionStatusResponse(bytes: Uint8Array): number {
+  const probe = createIgnitionStatusProbe();
+  if (bytes.length !== probe.length + 6) throw new KdcanTelegramError("Ignition-status response has an unexpected length");
+  for (let index = 0; index < probe.length; index += 1) {
+    if (bytes[index] !== probe[index]) throw new KdcanTelegramError("Ignition-status response echo mismatch");
+  }
+  if (kdcanChecksum(bytes, bytes.length - 1, probe.length) !== bytes[bytes.length - 1]) {
+    throw new KdcanTelegramError("Ignition-status response checksum mismatch");
+  }
+  return bytes[probe.length + 4];
+}
+
 /** Decode the echoed type/version response to the adapter-info probe. */
 export function decodeAdapterInfoResponse(bytes: Uint8Array): KdcanAdapterInfo {
   const probe = createAdapterInfoProbe();

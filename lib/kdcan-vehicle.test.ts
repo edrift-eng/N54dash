@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createAdapterInfoProbe,
+  createIgnitionStatusProbe,
   encodeKdcanIsoTpTelegram,
   kdcanChecksum,
 } from "./kdcan-telegram";
@@ -19,10 +20,20 @@ function adapterResponse(type: number, version: number): Uint8Array {
   return response;
 }
 
+function ignitionStatusResponse(): Uint8Array {
+  const probe = createIgnitionStatusProbe();
+  const response = new Uint8Array(probe.length + 6);
+  response.set(probe);
+  response[probe.length + 4] = 0x01;
+  response[response.length - 1] = kdcanChecksum(response, response.length - 1, probe.length);
+  return response;
+}
+
 describe("K+DCAN vehicle validation", () => {
   it("validates the adapter and ECU identity before returning a vehicle link", async () => {
     const writes: Uint8Array[] = [];
     const chunks = [
+      ignitionStatusResponse(),
       adapterResponse(0x0002, 0x0009).slice(0, 4),
       adapterResponse(0x0002, 0x0009).slice(4),
       Uint8Array.from([0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]),
@@ -37,21 +48,22 @@ describe("K+DCAN vehicle validation", () => {
     expect(result.vin).toBe("WBA00000000000001");
     expect(result.adapter).toEqual({ adapterType: 0x0002, adapterVersion: 0x0009 });
     expect(result.adapterHandshake).toBe("confirmed");
-    expect(writes).toHaveLength(2);
-    expect(Array.from(writes[0])).toEqual(Array.from(createAdapterInfoProbe()));
-    expect(Array.from(writes[1])).toEqual(Array.from(encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
+    expect(writes).toHaveLength(3);
+    expect(Array.from(writes[0])).toEqual(Array.from(createIgnitionStatusProbe()));
+    expect(Array.from(writes[1])).toEqual(Array.from(createAdapterInfoProbe()));
+    expect(Array.from(writes[2])).toEqual(Array.from(encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
       adapterType: 0x0002,
       adapterVersion: 0x0009,
       canTxId: 0x6f1,
       canRxId: 0x6f9,
       baudRate: 500000,
-      connectCheck: true,
+      connectCheck: false,
       disconnectAfterRequest: false,
     })));
   });
 
   it("does not validate when the ECU returns a negative response", async () => {
-    const chunks = [adapterResponse(0x0002, 0x0009), Uint8Array.from([0x7f, 0x22, 0x31])];
+    const chunks = [ignitionStatusResponse(), adapterResponse(0x0002, 0x0009), Uint8Array.from([0x7f, 0x22, 0x31])];
     await expect(validateKdcCanVehicle(
       async () => chunks.shift() ?? new Uint8Array(0),
       async (bytes) => bytes.length,
@@ -79,6 +91,6 @@ describe("K+DCAN vehicle validation", () => {
 
     expect(result.adapterHandshake).toBe("fallback");
     expect(result.vin).toBe("WBA00000000000001");
-    expect(writes).toHaveLength(2);
+    expect(writes).toHaveLength(3);
   });
 });
