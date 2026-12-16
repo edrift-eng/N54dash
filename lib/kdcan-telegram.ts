@@ -129,6 +129,13 @@ export function createIgnitionStatusProbe(): Uint8Array {
   return probe;
 }
 
+/** Configure the documented default escape-mode values before the firmware probe. */
+export function createEscapeModeProbe(): Uint8Array {
+  const probe = Uint8Array.from([0x84, 0xf1, 0xf1, 0x06, 0x55, 0xaa, 0xd5, 0x00]);
+  probe[probe.length - 1] = kdcanChecksum(probe, probe.length - 1);
+  return probe;
+}
+
 export function decodeIgnitionStatusResponse(bytes: Uint8Array): number {
   const probe = createIgnitionStatusProbe();
   if (bytes.length !== probe.length + 6) throw new KdcanTelegramError("Ignition-status response has an unexpected length");

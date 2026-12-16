@@ -1,5 +1,6 @@
 import {
   createAdapterInfoProbe,
+  createEscapeModeProbe,
   createIgnitionStatusProbe,
   decodeIgnitionStatusResponse,
   decodeAdapterInfoResponse,
@@ -193,6 +194,16 @@ export async function validateKdcCanVehicle(
       void ignitionStatus;
     } catch {
       // Continue with the capability probe/fallback when ignition status is unavailable.
+    }
+    // Smart K+DCAN startup includes an escape-mode setup exchange between the
+    // ignition probe and firmware query. Consume its echo/response so it cannot
+    // be mistaken for the following adapter-info response. Older/pass-through
+    // cables may echo only or remain silent; both cases are tolerated.
+    await writer(createEscapeModeProbe());
+    try {
+      await reader(Math.min(750, timeoutMs));
+    } catch {
+      // Continue with capability detection when the escape exchange is absent.
     }
     await writer(createAdapterInfoProbe());
     let adapter: KdcanAdapterInfo;

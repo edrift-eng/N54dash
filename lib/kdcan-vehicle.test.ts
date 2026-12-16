@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   createAdapterInfoProbe,
+  createEscapeModeProbe,
   createIgnitionStatusProbe,
   encodeKdcanIsoTpTelegram,
   kdcanChecksum,
@@ -34,6 +35,7 @@ describe("K+DCAN vehicle validation", () => {
     const writes: Uint8Array[] = [];
     const chunks = [
       ignitionStatusResponse(),
+      createEscapeModeProbe(),
       adapterResponse(0x0002, 0x0009).slice(0, 4),
       adapterResponse(0x0002, 0x0009).slice(4),
       Uint8Array.from([0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]),
@@ -48,10 +50,11 @@ describe("K+DCAN vehicle validation", () => {
     expect(result.vin).toBe("WBA00000000000001");
     expect(result.adapter).toEqual({ adapterType: 0x0002, adapterVersion: 0x0009 });
     expect(result.adapterHandshake).toBe("confirmed");
-    expect(writes).toHaveLength(3);
+    expect(writes).toHaveLength(4);
     expect(Array.from(writes[0])).toEqual(Array.from(createIgnitionStatusProbe()));
-    expect(Array.from(writes[1])).toEqual(Array.from(createAdapterInfoProbe()));
-    expect(Array.from(writes[2])).toEqual(Array.from(encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
+    expect(Array.from(writes[1])).toEqual(Array.from(createEscapeModeProbe()));
+    expect(Array.from(writes[2])).toEqual(Array.from(createAdapterInfoProbe()));
+    expect(Array.from(writes[3])).toEqual(Array.from(encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
       adapterType: 0x0002,
       adapterVersion: 0x0009,
       canTxId: 0x6f1,
@@ -63,7 +66,7 @@ describe("K+DCAN vehicle validation", () => {
   });
 
   it("does not validate when the ECU returns a negative response", async () => {
-    const chunks = [ignitionStatusResponse(), adapterResponse(0x0002, 0x0009), Uint8Array.from([0x7f, 0x22, 0x31])];
+    const chunks = [ignitionStatusResponse(), createEscapeModeProbe(), adapterResponse(0x0002, 0x0009), Uint8Array.from([0x7f, 0x22, 0x31])];
     await expect(validateKdcCanVehicle(
       async () => chunks.shift() ?? new Uint8Array(0),
       async (bytes) => bytes.length,
@@ -73,16 +76,18 @@ describe("K+DCAN vehicle validation", () => {
 
   it("tries the CAN request when a cable omits the optional adapter-info response", async () => {
     const writes: Uint8Array[] = [];
-    let firstRead = true;
+    let reads = 0;
     const vinResponse = Uint8Array.from([0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]);
 
     const result = await validateKdcCanVehicle(
       async () => {
-        if (firstRead) {
-          firstRead = false;
+        reads += 1;
+        if (reads === 3) {
           await new Promise((resolve) => setTimeout(resolve, 6));
           return new Uint8Array(0);
         }
+        if (reads === 1) return ignitionStatusResponse();
+        if (reads === 2) return createEscapeModeProbe();
         return vinResponse;
       },
       async (bytes) => { writes.push(bytes); return bytes.length; },
@@ -91,6 +96,6 @@ describe("K+DCAN vehicle validation", () => {
 
     expect(result.adapterHandshake).toBe("fallback");
     expect(result.vin).toBe("WBA00000000000001");
-    expect(writes).toHaveLength(3);
+    expect(writes).toHaveLength(4);
   });
 });

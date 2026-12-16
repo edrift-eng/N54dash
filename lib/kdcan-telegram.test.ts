@@ -5,6 +5,7 @@ import {
   KDCAN_FLAG_DISCONNECT,
   KDCAN_FLAG_NO_ECHO,
   createAdapterInfoProbe,
+  createEscapeModeProbe,
   decodeAdapterInfoResponse,
   decodeKdcanCanTelegram,
   encodeKdcanIsoTpTelegram,
@@ -53,6 +54,12 @@ describe("smart K+DCAN telegram codec", () => {
   it("creates the adapter-info type/version probe", () => {
     const probe = createAdapterInfoProbe();
     expect(Array.from(probe)).toEqual([0x82, 0xf1, 0xf1, 0xfd, 0xfd, 0x5e]);
+  });
+
+  it("creates the documented escape-mode setup probe", () => {
+    expect(Array.from(createEscapeModeProbe())).toEqual([
+      0x84, 0xf1, 0xf1, 0x06, 0x55, 0xaa, 0xd5, 0x40,
+    ]);
   });
 
   it("decodes the echoed adapter type/version response", () => {

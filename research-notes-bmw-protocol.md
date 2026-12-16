@@ -32,3 +32,29 @@ Licensing note: EdiabasLib is GPL-3.0, while EdiabasX's public repository identi
 The user supplied CAFlash N54 3.24 base and arm64 APKs. Static inspection of the arm64 NativeAOT library (`libCAFlashN54.so`) found a direct FTDI USB implementation rather than a reusable managed protocol library. Relevant symbols/strings include `FtdiDeviceManager`, `UsbPermissionReceiver`, `FTDI_VENDOR_ID`, `ConfigureFtdi`, `EnqueueFtdiPayload`, `CANINTERFACE`, `CANStart`, `CANStop`, `CANSend`, `CANSendRead`, and explicit FTDI requests `FTDI_SIO_RESET`, `FTDI_SIO_SET_FLOW_CTRL`, `FTDI_SIO_SET_BAUD_RATE`, `FTDI_SIO_SET_DATA`, `FTDI_SIO_SET_LATENCY_TIMER`, `FTDI_SIO_SET_BITMODE`, `FTDI_SIO_RESET_PURGE_RX`, and `FTDI_SIO_RESET_PURGE_TX`.
 
 The native AOT image does not expose a dependable readable method body or a complete custom CAN byte contract. The public CAFlash product documentation confirms support for USB K+DCAN, MHD WiFi, and Thor WiFi, but does not publish the proprietary CAFlash transport implementation. N54 Dash therefore does not copy CAFlash code, binaries, or undocumented protocol bytes. The actionable clean-room interoperability detail is startup sequencing: before the adapter-info probe, N54 Dash now flushes the serial queue and asserts DTR/RTS, matching the observable FTDI initialization behavior. The K+DCAN smart telegram codec remains based on the independently validated documented wire contract above.
+
+## Raw passthrough versus smart-adapter startup (2026-12-17)
+
+The public EdiabasX serial README and source distinguish two transport families:
+
+- Smart K+DCAN mode keeps the USB UART at 115200 8N1 and wraps traffic in adapter telegrams. The adapter transport is selected only after a real adapter-info response.
+- Passthrough FTDI mode does not use smart telegram wrappers. It configures the UART directly for the vehicle-side protocol and uses DTR direction control where the cable's transceiver requires it. EdiabasX documents this as standard FTDI USB "INPA compatible" D-CAN/K-Line support through Deep OBD.
+
+Sources:
+- https://github.com/emdzej/ediabasx/blob/main/packages/interface-serial/README.md
+- https://github.com/emdzej/ediabasx/blob/main/packages/interface-serial/src/SerialInterface.ts
+- https://github.com/uholeschak/ediabaslib/blob/master/docs/Deep_OBD_for_BMW_and_VAG.md?plain=1
+
+A second concrete startup detail was verified in EdiabasX's public `pollAdapterInfo` implementation: the smart-adapter sequence is not only ignition (`FE FE`) followed by firmware (`FD FD`). It sends an escape-mode setup telegram first:
+
+`84 F1 F1 06 55 AA D5 40`
+
+The first four bytes identify the command; `55`, `AA`, and `D5` are the documented XOR-0x55 encoded defaults for escape mode off, escape code `FF`, and escape mask `80`; `40` is the additive checksum. The exchange is consumed before the firmware/type probe. The firmware response is still required before selecting smart CAN; echo-only behavior is treated as a non-smart/pass-through cable.
+
+N54 Dash now independently generates and sends this escape-mode probe between the ignition and adapter-info probes, consumes any returned bytes, and retains the existing requirement that a real VIN response must be received. This is a protocol-supported initialization correction, not a speculative raw byte sequence copied from a proprietary app.
+
+The official product pages provide capability corroboration but no byte-level transport contract:
+- CA Flash N54 supports Android USB K+DCAN, MHD WiFi, and Thor WiFi; its USB performance depends on cable quality: https://caflash.app/caflash-n54.html
+- MHD Flasher supports Android KDCAN cable connections, configurable gauges, CSV logging, and 50+ engine monitors: https://mhdtuning.com/pages/mhd-flasher
+
+CA Flash's supplied native library still statically indicates a direct FTDI manager and CAN start/send/read functions, but the stripped NativeAOT image does not reveal a trustworthy byte protocol. Therefore no CA Flash or MHD proprietary code or binary has been copied into N54 Dash.
