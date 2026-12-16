@@ -41,7 +41,11 @@ jobs:
           java-version: "17"
 
       - name: Install required Android NDK
-        run: sdkmanager "ndk;27.1.12297006"
+        run: |
+          SDKMANAGER="$(find "${ANDROID_HOME:-${ANDROID_SDK_ROOT}}/cmdline-tools" -type f -name sdkmanager -print -quit)"
+          test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses >/dev/null || true
+          "$SDKMANAGER" "ndk;27.1.12297006"
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
