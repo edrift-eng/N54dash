@@ -4,6 +4,7 @@ import {
   createAdapterInfoProbe,
   createEscapeModeProbe,
   createIgnitionStatusProbe,
+  encodeBmwFastTelegram,
   encodeKdcanIsoTpTelegram,
   kdcanChecksum,
 } from "./kdcan-telegram";
@@ -121,5 +122,35 @@ describe("K+DCAN vehicle validation", () => {
     expect(result.adapterHandshake).toBe("direct");
     expect(result.vin).toBe("WBA00000000000001");
     expect(Array.from(writes.at(-1) ?? [])).toEqual([0x22, 0xf1, 0x90]);
+  });
+
+  it("queries CAS when the E-series DME returns only a short KWP identification", async () => {
+    const writes: Uint8Array[] = [];
+    const dmeNegative = encodeBmwFastTelegram(Uint8Array.from([0x7f, 0x22, 0x12]), 0x12, 0xf1);
+    const dmeShortVin = encodeBmwFastTelegram(
+      Uint8Array.from([0x5a, 0x90, ...Array.from("VG74981").map((char) => char.charCodeAt(0))]),
+      0x12,
+      0xf1,
+    );
+    const casVin = encodeBmwFastTelegram(
+      Uint8Array.from([0x5a, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]),
+      0x40,
+      0xf1,
+    );
+    const result = await validateKdcCanVehicle(
+      async () => {
+        if (writes.length === 1) return ignitionStatusResponse();
+        if (writes.length === 2) return createEscapeModeProbe();
+        if (writes.length === 5) return dmeNegative;
+        if (writes.length === 6) return dmeShortVin;
+        if (writes.length === 7) return casVin;
+        return new Uint8Array(0);
+      },
+      async (bytes) => { writes.push(bytes); return bytes.length; },
+      { timeoutMs: 5 },
+    );
+
+    expect(result.vin).toBe("WBA00000000000001");
+    expect(Array.from(writes.at(-1) ?? [])).toEqual([0x82, 0x40, 0xf1, 0x1a, 0x90, 0x5d]);
   });
 });

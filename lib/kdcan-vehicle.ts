@@ -168,7 +168,7 @@ function extractKwpVinPayload(buffer: Uint8Array): Uint8Array | null {
   for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
     const lengthWithoutChecksum = buffer[offset] & 0x3f;
     const frameLength = lengthWithoutChecksum + 4;
-    if (lengthWithoutChecksum < 19 || offset + frameLength > buffer.length) continue;
+    if (lengthWithoutChecksum < 2 || offset + frameLength > buffer.length) continue;
     try {
       const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + frameLength));
       if (payload[0] === 0x5a && payload[1] === 0x90) return payload;
@@ -309,16 +309,34 @@ export async function validateKdcCanVehicle(
             try {
               await writer(kwpVinRequest);
               payload = await readUntil(reader, extractKwpVinPayload, timeoutMs, "BMW KWP DME VIN response");
-              return {
-                adapter: { adapterType: 0, adapterVersion: 0 },
-                adapterHandshake: "bmw-fast",
-                usbBaudRate: KDCAN_USB_BAUD_RATE,
-                canBaudRate,
-                canTxId,
-                canRxId,
-                vin: extractVin(payload),
-                responsePayload: payload,
-              };
+              try {
+                return {
+                  adapter: { adapterType: 0, adapterVersion: 0 },
+                  adapterHandshake: "bmw-fast",
+                  usbBaudRate: KDCAN_USB_BAUD_RATE,
+                  canBaudRate,
+                  canTxId,
+                  canRxId,
+                  vin: extractVin(payload),
+                  responsePayload: payload,
+                };
+              } catch {
+                // E-series DME may return only a short identification fragment
+                // here. The CAS module owns the complete 17-character VIN.
+                const casVinRequest = encodeBmwFastTelegram(Uint8Array.from([0x1a, 0x90]), 0xf1, 0x40);
+                await writer(casVinRequest);
+                payload = await readUntil(reader, extractKwpVinPayload, timeoutMs, "BMW KWP CAS VIN response");
+                return {
+                  adapter: { adapterType: 0, adapterVersion: 0 },
+                  adapterHandshake: "bmw-fast",
+                  usbBaudRate: KDCAN_USB_BAUD_RATE,
+                  canBaudRate,
+                  canTxId,
+                  canRxId,
+                  vin: extractVin(payload),
+                  responsePayload: payload,
+                };
+              }
             } catch (kwpCause) {
               if (!(kwpCause instanceof KdcanVehicleValidationError) || !kwpCause.message.includes("timed out")) throw kwpCause;
             }
