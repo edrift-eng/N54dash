@@ -61,11 +61,13 @@ function hex(bytes: Uint8Array): string {
 }
 
 function extractVin(payload: Uint8Array): string {
-  if (payload.length < 20 || payload[0] !== 0x62 || payload[1] !== 0xf1 || payload[2] !== 0x90) {
+  const isUdsVin = payload.length >= 20 && payload[0] === 0x62 && payload[1] === 0xf1 && payload[2] === 0x90;
+  const isKwpVin = payload.length >= 19 && payload[0] === 0x5a && payload[1] === 0x90;
+  if (!isUdsVin && !isKwpVin) {
     throw new KdcanVehicleValidationError("ECU returned an unexpected response to VIN request");
   }
 
-  const vin = ascii(payload.slice(3)).replace(/[\u0000\r\n ]+$/g, "");
+  const vin = ascii(payload.slice(isUdsVin ? 3 : 2)).replace(/[\u0000\r\n ]+$/g, "");
   if (!/^[A-Z0-9-]{17}$/.test(vin)) {
     throw new KdcanVehicleValidationError("ECU VIN response was present but did not contain a valid 17-character VIN");
   }
@@ -149,12 +151,29 @@ function extractBmwFastPayload(buffer: Uint8Array): Uint8Array | null {
   for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
     const lengthWithoutChecksum = buffer[offset] & 0x3f;
     const frameLength = lengthWithoutChecksum + 4;
-    if (lengthWithoutChecksum < 4 || frameLength > MAX_FRAME_LENGTH || offset + frameLength > buffer.length) continue;
+    // Positive VIN replies are long, but a valid KWP negative response is
+    // only three payload bytes: 7F, rejected service, NRC.
+    if (lengthWithoutChecksum < 3 || frameLength > MAX_FRAME_LENGTH || offset + frameLength > buffer.length) continue;
     try {
       const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + frameLength));
       if (payload[0] === 0x62 || payload[0] === 0x7f) return payload;
     } catch {
       // Echoes and unrelated serial bytes are ignored until a valid ECU frame arrives.
+    }
+  }
+  return null;
+}
+
+function extractKwpVinPayload(buffer: Uint8Array): Uint8Array | null {
+  for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
+    const lengthWithoutChecksum = buffer[offset] & 0x3f;
+    const frameLength = lengthWithoutChecksum + 4;
+    if (lengthWithoutChecksum < 19 || offset + frameLength > buffer.length) continue;
+    try {
+      const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + frameLength));
+      if (payload[0] === 0x5a && payload[1] === 0x90) return payload;
+    } catch {
+      // Ignore the request echo and unrelated bytes.
     }
   }
   return null;
@@ -282,6 +301,28 @@ export async function validateKdcCanVehicle(
         payload = await readUntil(reader, extractBmwFastPayload, timeoutMs, "BMW FAST D-CAN VIN response");
         if (payload[0] === 0x7f) {
           const code = payload.length >= 3 ? `0x${payload[2].toString(16).padStart(2, "0")}` : "unknown";
+          // E-series DME uses KWP2000 readEcuIdentification for VIN rather
+          // than UDS ReadDataByIdentifier. BeeEmUu documents this exact
+          // 1A 90 -> 5A 90 fallback after a 22 F1 90 rejection.
+          if (payload[1] === 0x22 && payload[2] === 0x12) {
+            const kwpVinRequest = encodeBmwFastTelegram(Uint8Array.from([0x1a, 0x90]));
+            try {
+              await writer(kwpVinRequest);
+              payload = await readUntil(reader, extractKwpVinPayload, timeoutMs, "BMW KWP DME VIN response");
+              return {
+                adapter: { adapterType: 0, adapterVersion: 0 },
+                adapterHandshake: "bmw-fast",
+                usbBaudRate: KDCAN_USB_BAUD_RATE,
+                canBaudRate,
+                canTxId,
+                canRxId,
+                vin: extractVin(payload),
+                responsePayload: payload,
+              };
+            } catch (kwpCause) {
+              if (!(kwpCause instanceof KdcanVehicleValidationError) || !kwpCause.message.includes("timed out")) throw kwpCause;
+            }
+          }
           throw new KdcanVehicleValidationError(`BMW ECU rejected the BMW FAST VIN request (${code})`);
         }
         return {
