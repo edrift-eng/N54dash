@@ -11,6 +11,9 @@ The closest open-source match to N54 Dash is Deep OBD with EdiabasLib. It is the
 | E46Track | Wi-Fi K+DCAN gateway; Android client | BMW E46 M3 DS2 live telemetry and selected module data | Documents real BMW DS2 request/response bytes, XOR checksums, gateway framing and signal decoding | Apache-2.0 [4] |
 | Telltale | Bluetooth Classic RFCOMM, Bluetooth LE GATT UART and Wi-Fi TCP | Generic diagnostics plus vehicle-specific profiles and custom PIDs | Uses explicit evidence gates, transcript export, connection generations and fail-closed profile decoding | Repository licensing and exact reusable-code terms must be checked before reuse [5] |
 | openxc/uds-c | Lower-layer CAN callback interface; not an Android app | Generic UDS and OBD-II over CAN/ISO-TP | Clean separation between UDS, ISO-TP and the CAN adapter; useful architecture for a native USB CAN layer | BSD-3-Clause [6] |
+| BeeEmUu | Windows/Linux desktop K+DCAN FTDI and ENET/DoIP | BMW KWP2000, UDS, module faults, N54/N52/N55 profiles and logging | Confirms BMW FAST uses `0x80 | payload_length`, removes cable echo, and treats the FTDI cable as a serial bridge | GPL-3.0-or-later [7] |
+| Klemme15 | Windows/macOS/Linux K+DCAN FTDI and ELM327 | E-series BMW module faults, live data and service functions | Independently confirms `0x80 | payload_length`, DTR/RTS low startup, 115200 8N1 D-CAN, functional module scans and separate DS2/K-line paths | GPL-3.0-or-later [8] |
+| E46M3 Monitoring | Desktop Web Serial and Android WebUSB FTDI | E46 DS2 module reads, faults, live values and logs | Provides a tested direct Android FTDI control/bulk-transfer architecture, including endpoint discovery and FTDI status-header stripping | MIT, with BMW-derived data kept out of the public tree [9] |
 
 ## Deep OBD and EdiabasLib
 
@@ -48,6 +51,16 @@ openxc/uds-c is a platform-agnostic C library for UDS over CAN using ISO-TP. Its
 
 This is a useful architecture for a future native Android transport. A direct FTDI USB layer should expose CAN-frame send/receive operations to an ISO-TP implementation. UDS decoding should not know whether the frames came from a USB bulk endpoint, an ELM327 socket, a Bluetooth UART or a smart K+DCAN adapter. The library is BSD-3-Clause, but any reuse still needs a separate Android integration and a review of its dependency licenses. [6]
 
+## PC projects clarify the K+DCAN byte contract
+
+BeeEmUu’s public Rust transport says the K+DCAN cable is a serial bridge. For D-CAN it uses 115200 8N1 and sends a BMW FAST frame with `[0x80 | payload length]`, target address, tester address, payload and additive checksum. It reads and discards the cable echo before parsing the ECU frame. Its source explicitly calls a raw length byte such as `0x05` incorrect for a two-byte payload. [7]
+
+Klemme15 independently uses the same BMW FAST header and confirms that the cable’s normal D-CAN startup keeps both DTR and RTS low. It also gives real E90 D-CAN coverage, separate from its DS2 and pre-2007 K-line paths. [8]
+
+For the N54 VIN request, this changes the candidate from bare `22 f1 90` or `03 f1 f1 22 f1 90 88` to `83 f1 f1 22 f1 90 08`. N54 Dash now attempts this corrected frame with DTR and RTS deasserted. The earlier smart-adapter and direct-envelope paths remain available for other cable families.
+
+E46M3 Monitoring supplies a concrete Android USB design. It configures FTDI using vendor control transfers, selects bulk endpoints from USB descriptors, reads multiple FTDI packets through a continuous pump, removes the two-byte FTDI status header from each packet, and records line-status errors. Its E46 DS2 transport uses 9600 8E1, so only the USB architecture transfers directly to N54 D-CAN; the vehicle protocol and serial format do not. [9]
+
 ## What these projects change for N54 Dash
 
 The research supports five implementation changes.
@@ -68,3 +81,6 @@ The projects reviewed do not publish the proprietary CA Flash or MHD USB CAN byt
 [4]: https://github.com/tomicooler/E46Track "E46Track source repository and protocol notes"
 [5]: https://github.com/akari-sora/telltale "Telltale source repository and transport documentation"
 [6]: https://github.com/openxc/uds-c "openxc UDS-C source repository"
+[7]: https://github.com/ohgeeceee/beemuu/blob/main/src-tauri/src/transport/kdcan.rs "BeeEmUu K+DCAN Rust transport"
+[8]: https://github.com/Expos-AI/Klemme15/blob/main/src/Klemme15.Protocols/Channels/BmwFastChannel.cs "Klemme15 BMW FAST channel"
+[9]: https://github.com/mushitaro/E46M3-Monitoring/blob/main/packages/ds2-core/src/webUsbFtdiTransport.ts "E46M3 Monitoring Android WebUSB FTDI transport"

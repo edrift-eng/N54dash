@@ -18,7 +18,7 @@ import {
 describe("BMW FAST framing", () => {
   it("encodes the D-CAN VIN request with length, addresses, and additive checksum", () => {
     const frame = encodeBmwFastTelegram(Uint8Array.from([0x22, 0xf1, 0x90]));
-    expect(Array.from(frame)).toEqual([0x03, 0xf1, 0xf1, 0x22, 0xf1, 0x90, 0x88]);
+    expect(Array.from(frame)).toEqual([0x83, 0xf1, 0xf1, 0x22, 0xf1, 0x90, 0x08]);
   });
 
   it("decodes a valid BMW FAST VIN response", () => {

@@ -74,8 +74,8 @@ export function useUsbObd(): UsbObdController {
       setStatus("validating");
       void (async () => {
         await transport.flush();
-        addDiagnostic("Serial queue flushed; asserting DTR and deasserting RTS for D-CAN");
-        await transport.setDTR(true);
+        addDiagnostic("Serial queue flushed; deasserting DTR/RTS for D-CAN");
+        await transport.setDTR(false);
         await transport.setRTS(false);
         const read = async (timeoutMs: number) => {
           const bytes = await transport.rawRead(timeoutMs);

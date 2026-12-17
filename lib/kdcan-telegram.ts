@@ -130,14 +130,14 @@ export function decodeDirectDcanResponse(bytes: Uint8Array): Uint8Array {
 /**
  * Build a BMW FAST telegram for a serial D-CAN transport.
  *
- * The first byte contains the telegram length excluding the checksum and
- * excluding the first byte itself. The two address bytes are followed by the
- * diagnostic payload and an additive checksum over all preceding bytes.
+ * The first byte is 0x80 | diagnostic payload length for payloads up to 63
+ * bytes. The two address bytes are followed by the diagnostic payload and an
+ * additive checksum over all preceding bytes.
  */
 export function encodeBmwFastTelegram(payload: Uint8Array, sourceAddress = 0xf1, targetAddress = 0xf1): Uint8Array {
   if (payload.length > 0x3f) throw new KdcanTelegramError("BMW FAST telegram payload is too large");
   const telegram = new Uint8Array(payload.length + 4);
-  telegram[0] = payload.length;
+  telegram[0] = 0x80 | payload.length;
   telegram[1] = targetAddress;
   telegram[2] = sourceAddress;
   telegram.set(payload, 3);
