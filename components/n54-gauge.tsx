@@ -48,10 +48,10 @@ function GaugeNeedle({ size, progress, color }: { size: number; progress: number
 export function N54Gauge({ config, telemetry, units, size = 182, onPress }: N54GaugeProps) {
   const meta = PARAMETER_META[config.parameter];
   const value = telemetry[config.parameter];
-  const progress = Number.isFinite(value) ? (value - meta.min) / (meta.max - meta.min) : 0;
+  const progress = Number.isFinite(value) ? ((value as number) - meta.min) / (meta.max - meta.min) : 0;
   const shownValue = formatTelemetry(config.parameter, value, units);
   const unit = displayUnit(config.parameter, units);
-  const isRedline = Number.isFinite(value) && config.parameter === "rpm" && value > 6500;
+  const isRedline = Number.isFinite(value) && config.parameter === "rpm" && (value as number) > 6500;
   const accent = isRedline ? COLORS.red : config.accent;
 
   if (config.mode === "digital") {

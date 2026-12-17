@@ -4,6 +4,7 @@ import { SerialTransport, type USBDevice } from "react-native-serial-transport";
 import { validateKdcCanVehicle, type KdcanVehicleValidation } from "@/lib/kdcan-vehicle";
 import type { UsbDevice as AppUsbDevice, UsbObdController, UsbStatus } from "@/lib/usb-obd.types";
 import { pollN54Obd } from "@/lib/bmw-live-telemetry";
+import { pollBmwCustomDids } from "@/lib/bmw-custom-pids";
 import type { TelemetrySnapshot } from "@/lib/n54-data";
 
 function normalizeDevice(device: USBDevice): AppUsbDevice {
@@ -136,6 +137,7 @@ export function useUsbObd(): UsbObdController {
     };
     const run = async () => {
       addDiagnostic("Live DME polling started; standard OBD-II PIDs only");
+      let cycle = 0;
       while (!cancelled && connectedRef.current) {
         await pollN54Obd(read, write, (sample) => {
           if (cancelled) return;
@@ -143,6 +145,16 @@ export function useUsbObd(): UsbObdController {
           setLastLiveSampleAt(Date.now());
           addDiagnostic(`LIVE SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(1)}`).join(" ")}`);
         }, addDiagnostic);
+        cycle += 1;
+        if (cycle % 4 === 0 && !cancelled) {
+          addDiagnostic("BMW DID probe cycle started; unsupported signals remain unavailable");
+          await pollBmwCustomDids(read, write, (sample) => {
+            if (cancelled) return;
+            setLiveTelemetry((previous) => ({ ...(previous ?? {}), ...sample }));
+            setLastLiveSampleAt(Date.now());
+            addDiagnostic(`BMW DID SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(2)}`).join(" ")}`);
+          }, addDiagnostic);
+        }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
     };
