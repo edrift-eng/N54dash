@@ -1,8 +1,10 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SerialTransport, type USBDevice } from "react-native-serial-transport";
 
 import { validateKdcCanVehicle, type KdcanVehicleValidation } from "@/lib/kdcan-vehicle";
 import type { UsbDevice as AppUsbDevice, UsbObdController, UsbStatus } from "@/lib/usb-obd.types";
+import { pollN54Obd } from "@/lib/bmw-live-telemetry";
+import type { TelemetrySnapshot } from "@/lib/n54-data";
 
 function normalizeDevice(device: USBDevice): AppUsbDevice {
   return {
@@ -27,8 +29,11 @@ export function useUsbObd(): UsbObdController {
   const [error, setError] = useState<string | null>(null);
   const [validation, setValidation] = useState<KdcanVehicleValidation | null>(null);
   const [diagnostics, setDiagnostics] = useState<string[]>([]);
+  const [liveTelemetry, setLiveTelemetry] = useState<Partial<TelemetrySnapshot> | null>(null);
+  const [lastLiveSampleAt, setLastLiveSampleAt] = useState<number | null>(null);
   const connectedRef = useRef(false);
   const connectingRef = useRef(false);
+  const pollingRef = useRef(false);
 
   const addDiagnostic = useCallback((message: string) => {
     const time = new Date().toISOString().slice(11, 23);
@@ -93,6 +98,8 @@ export function useUsbObd(): UsbObdController {
         .then((validated) => {
           addDiagnostic(`ECU validated; VIN ${validated.vin}; adapter handshake ${validated.adapterHandshake}`);
           setValidation(validated);
+          setLiveTelemetry(null);
+          setLastLiveSampleAt(null);
           setStatus("vehicle_validated");
         })
         .catch((cause) => {
@@ -112,6 +119,37 @@ export function useUsbObd(): UsbObdController {
     }
   }, [addDiagnostic, devices, transport]);
 
+  useEffect(() => {
+    if (status !== "vehicle_validated" || !connectedRef.current || pollingRef.current) return;
+    let cancelled = false;
+    pollingRef.current = true;
+    const read = async (timeoutMs: number) => {
+      const bytes = await transport.rawRead(timeoutMs);
+      if (bytes.length) addDiagnostic(`LIVE READ ${bytes.length} byte(s): ${hex(bytes)}`);
+      return bytes;
+    };
+    const write = async (bytes: Uint8Array<ArrayBufferLike>) => {
+      addDiagnostic(`LIVE WRITE ${bytes.length} byte(s): ${hex(bytes)}`);
+      const written = await transport.write(bytes);
+      addDiagnostic(`LIVE WRITE complete: ${written} byte(s)`);
+      return written;
+    };
+    const run = async () => {
+      addDiagnostic("Live DME polling started; standard OBD-II PIDs only");
+      while (!cancelled && connectedRef.current) {
+        await pollN54Obd(read, write, (sample) => {
+          if (cancelled) return;
+          setLiveTelemetry((previous) => ({ ...(previous ?? {}), ...sample }));
+          setLastLiveSampleAt(Date.now());
+          addDiagnostic(`LIVE SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(1)}`).join(" ")}`);
+        }, addDiagnostic);
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+    };
+    void run().catch((cause) => addDiagnostic(`Live polling stopped: ${cause instanceof Error ? cause.message : String(cause)}`)).finally(() => { pollingRef.current = false; });
+    return () => { cancelled = true; pollingRef.current = false; };
+  }, [addDiagnostic, status, transport]);
+
   const disconnect = useCallback(async () => {
     connectedRef.current = false;
     addDiagnostic("USB disconnect requested");
@@ -122,10 +160,12 @@ export function useUsbObd(): UsbObdController {
       addDiagnostic(`USB disconnect error: ${cause instanceof Error ? cause.message : String(cause)}`);
     } finally {
       setValidation(null);
+      setLiveTelemetry(null);
+      setLastLiveSampleAt(null);
       setError(null);
       setStatus("idle");
     }
   }, [addDiagnostic, transport]);
 
-  return { devices, status, error, validation, diagnostics, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
+  return { devices, status, error, validation, diagnostics, liveTelemetry, lastLiveSampleAt, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
 }

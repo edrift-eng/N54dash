@@ -1,6 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Clipboard from "expo-clipboard";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
   Platform,
@@ -114,6 +114,7 @@ function DashboardView({
   preset,
   setPreset,
   connected,
+  live,
   onConnect,
   logging,
   onOpenLogs,
@@ -129,6 +130,7 @@ function DashboardView({
   preset: string;
   setPreset: (preset: string) => void;
   connected: boolean;
+  live: boolean;
   onConnect: () => void;
   logging: boolean;
   onOpenLogs: () => void;
@@ -153,7 +155,7 @@ function DashboardView({
           </Pressable>
           <Pressable onPress={onConnect} style={[styles.statusButton, connected && styles.statusButtonConnected]}>
             <View style={[styles.statusDot, { backgroundColor: connected ? C.lime : C.amber }]} />
-            <Text style={[styles.statusButtonText, { color: connected ? C.lime : C.amber }]}>{connected ? "USB" : "DEMO"}</Text>
+            <Text style={[styles.statusButtonText, { color: live ? C.lime : C.amber }]}>{live ? "LIVE" : connected ? "USB" : "OFFLINE"}</Text>
           </Pressable>
         </View>
       </View>
@@ -166,8 +168,8 @@ function DashboardView({
             <View style={[styles.signalBar, { height: 19, backgroundColor: connected ? C.lime : C.amber }]} />
           </View>
           <View>
-            <Text style={styles.connectionTitle}>{connected ? "USB transport active" : "Demo telemetry is active"}</Text>
-            <Text style={styles.connectionSub}>{connected ? "K+DCAN serial link open · ECU session still required" : "Connect an OBD adapter to replace demo data"}</Text>
+            <Text style={styles.connectionTitle}>{live ? "Live DME telemetry active" : connected ? "USB transport active" : "No live telemetry"}</Text>
+            <Text style={styles.connectionSub}>{live ? "Standard OBD-II values are being read from the validated DME" : connected ? "K+DCAN serial link open · live polling starting" : "Connect the K+DCAN cable to read the vehicle"}</Text>
           </View>
         </View>
         <Text style={[styles.connectionAction, { color: connected ? C.lime : C.amber }]}>{connected ? "OPEN" : "SETUP"}  ›</Text>
@@ -188,9 +190,9 @@ function DashboardView({
       <View style={styles.heroRow}>
         <View style={styles.heroCopy}>
           <Text style={styles.sectionEyebrow}>LIVE SIGNAL</Text>
-          <Text style={styles.heroTitle}>Boost, the right way.</Text>
+          <Text style={styles.heroTitle}>{live ? "Live signals, clearly marked." : "Waiting for live signals."}</Text>
           <Text style={styles.heroBody}>Primary readout uses the BMW-specific N54 signal, not generic MAP.</Text>
-          <View style={styles.heroFoot}><Pill tone={connected ? "amber" : "neutral"}>{connected ? "USB OPEN" : "DEMO STREAM"}</Pill><Text style={styles.heroFootText}>{logging ? "DATALOGGING" : "READY"}</Text></View>
+          <View style={styles.heroFoot}><Pill tone={live ? "lime" : connected ? "amber" : "neutral"}>{live ? "OBD LIVE" : connected ? "USB OPEN" : "NO DATA"}</Pill><Text style={styles.heroFootText}>{logging && live ? "DATALOGGING" : "READY"}</Text></View>
         </View>
         <N54Gauge config={hero} telemetry={telemetry} units={units} size={190} onPress={() => setSelectedGauge(hero.id)} />
       </View>
@@ -262,13 +264,13 @@ function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, us
         <View style={styles.protocolTop}><View><Text style={styles.sectionEyebrow}>ANDROID USB HOST</Text><Text style={styles.scanTitle}>{usbStatus === "vehicle_validated" ? "BMW ECU validated" : usbStatus === "validating" ? "Validating adapter + ECU" : usbStatus === "validation_failed" ? "Self-check incomplete" : connected ? "Cable connected" : "K+DCAN cable discovery"}</Text></View><Pressable onPress={onRefreshUsb} style={styles.usbRefresh}><Text style={styles.usbRefreshText}>{usbStatus === "discovering" ? "SCANNING" : "REFRESH"}</Text></Pressable></View>
         {usbDevices.length > 0 ? usbDevices.map((device) => <View key={device.deviceName} style={styles.usbDeviceRow}><View style={styles.adapterIcon}><Text style={styles.adapterIconText}>FTDI</Text></View><View style={styles.adapterCopy}><Text style={styles.usbDeviceTitle}>{device.productName}</Text><Text style={styles.usbDeviceMeta}>{device.manufacturerName} · VID {device.vendorId.toString(16).toUpperCase()} / PID {device.productId.toString(16).toUpperCase()}</Text></View><Pressable onPress={connected ? onDisconnect : () => onUsbConnect(device.deviceName)} style={styles.usbConnectButton}><Text style={styles.usbConnectButtonText}>{connected ? "DISCONNECT" : "CONNECT"}</Text></Pressable></View>) : <Text style={styles.usbEmpty}>{usbStatus === "unsupported" ? "Build and install the Android native app to access USB. Web preview cannot see the phone's OTG port." : "Plug the K+DCAN cable into the phone with USB-OTG, turn the ignition on, then tap Refresh."}</Text>}
         {usbError ? <Text style={styles.usbError}>{usbError}</Text> : null}
-        {validation ? <Text style={styles.usbDeviceMeta}>VIN {validation.vin} · adapter {validation.adapterHandshake === "fallback" ? "CAN fallback" : validation.adapterHandshake === "bmw-fast" ? "BMW FAST D-CAN" : validation.adapterHandshake === "direct" ? "direct FTDI D-CAN" : `0x${validation.adapter.adapterType.toString(16).padStart(4, "0").toUpperCase()}`} · firmware {validation.adapterHandshake === "direct" || validation.adapterHandshake === "bmw-fast" ? "not reported" : `0x${validation.adapter.adapterVersion.toString(16).padStart(4, "0").toUpperCase()}`}</Text> : null}
+        {validation ? <Text style={styles.usbDeviceMeta}>VIN {validation.vin} · adapter {validation.adapterHandshake === "fallback" ? "CAN fallback" : validation.adapterHandshake === "bmw-fast" ? "BMW FAST D-CAN" : validation.adapterHandshake === "direct" ? "direct FTDI D-CAN" : `0x${validation.adapter.adapterType.toString(16).padStart(4, "0").toUpperCase()}`} · {validation.adapterHandshake === "direct" || validation.adapterHandshake === "bmw-fast" ? "pass-through cable · firmware N/A" : `firmware 0x${validation.adapter.adapterVersion.toString(16).padStart(4, "0").toUpperCase()}`}</Text> : null}
       </View> : null}
       <Pressable onPress={adapter === "Wired" ? (connected ? onDisconnect : () => onUsbConnect()) : onConnect} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{connected ? "DISCONNECT USB TRANSPORT" : adapter === "Wired" ? "CONNECT K+DCAN USB" : `PAIR ${adapter.toUpperCase()} ADAPTER`}</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable>
       {adapter === "Wired" ? <View style={styles.diagnosticsPanel}><View style={styles.protocolTop}><View><Text style={styles.sectionEyebrow}>TROUBLESHOOTING</Text><Text style={styles.scanTitle}>USB diagnostics</Text></View><Text style={styles.usbDeviceMeta}>{diagnostics.length} events</Text></View><Text style={styles.diagnosticsHint}>Copy this report after a failed attempt and paste it into the support chat.</Text><View style={styles.diagnosticsBox}><Text selectable style={styles.diagnosticsText}>{diagnostics.length ? diagnostics.slice(-40).join("\n") : "No USB events yet. Tap Refresh, then connect the cable."}</Text></View><View style={styles.diagnosticsActions}><Pressable onPress={copyDiagnostics} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{copied ? "COPIED" : "COPY DIAGNOSTICS"}</Text></Pressable><Pressable onPress={clearDiagnostics} style={styles.clearDiagnosticsButton}><Text style={styles.clearDiagnosticsText}>CLEAR</Text></Pressable></View></View> : null}
       <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="amber">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II model</Text><Text style={styles.protocolState}>MODEL READY</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW-specific PID</Text><Text style={[styles.protocolState, { color: C.amber }]}>SESSION REQUIRED</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW module faults</Text><Text style={styles.protocolState}>PROTOCOL PENDING</Text></View></View>
       <View style={styles.setupScan}><View><Text style={styles.sectionEyebrow}>AFTER PAIRING</Text><Text style={styles.scanTitle}>Read BMW modules</Text><Text style={styles.scanBody}>DME, DSC, EGS, FRM, EPS and ACSM</Text></View><Pressable onPress={onScan} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{scanComplete ? "RESCAN" : "SCAN NOW"}</Text></Pressable></View>
-      <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The adapter and ECU identity response are validated. Live N54 measurement jobs and module scans remain gated until each BMW request/response mapping is validated." : connected ? "USB transport is open, but no validated ECU response has been received. Demo telemetry remains active." : "Demo telemetry remains active until an Android native USB transport and BMW ECU session are both connected."}</Text>
+      <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The validated DME session is polling standard OBD-II live data now. BMW-specific boost, AFR and all-module fault jobs are exposed separately only when their response mappings are verified." : connected ? "USB transport is open, but no validated ECU response has been received. No vehicle data is available yet." : "No vehicle data is available until an Android native USB transport and BMW ECU session are connected."}</Text>
     </ScrollView>
   );
 }
@@ -295,12 +297,13 @@ export default function HomeScreen() {
   const [scanning, setScanning] = useState(false);
   const [scanComplete, setScanComplete] = useState(false);
   const [selectedGauge, setSelectedGauge] = useState<string | null>(null);
-  const [telemetry, setTelemetry] = useState<TelemetrySnapshot>({ ...PRESETS.street ? { rpm: 2860, speed: 72, boost: 8.6, coolant: 94, iat: 38, oil: 103, throttle: 43, afr: 14.7, stft: 1.2, ltft: -0.8 } : {} } as TelemetrySnapshot);
-  const [rows, setRows] = useState<LogRow[]>([{ time: "21:59:04", snapshot: telemetry }]);
+  const [rows, setRows] = useState<LogRow[]>([]);
   const usb = useUsbObd();
-  const { devices: usbDevices, status: usbStatus, error: usbError, validation, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
+  const { devices: usbDevices, status: usbStatus, error: usbError, validation, liveTelemetry, lastLiveSampleAt, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
   const connected = usbStatus === "transport_connected" || usbStatus === "validating" || usbStatus === "vehicle_validated" || usbStatus === "validation_failed";
   const usbDiscoveryAttempted = useRef(false);
+  const live = usbStatus === "vehicle_validated" && lastLiveSampleAt !== null;
+  const telemetry = useMemo<TelemetrySnapshot>(() => ({ rpm: NaN, speed: NaN, boost: NaN, coolant: NaN, iat: NaN, oil: NaN, throttle: NaN, afr: NaN, stft: NaN, ltft: NaN, ...(liveTelemetry ?? {}) }), [liveTelemetry]);
 
   useEffect(() => {
     AsyncStorage.multiGet(["n54dash.units", "n54dash.preset", "n54dash.gauges", "n54dash.adapter"]).then((values) => {
@@ -330,24 +333,14 @@ export default function HomeScreen() {
   }, [adapter, refreshUsb, screen, usbStatus]);
 
   useEffect(() => {
-    const timer = setInterval(() => {
-      setTelemetry((previous) => {
-        const nextRpm = Math.round(2400 + Math.sin(Date.now() / 900) * 720);
-        return { ...previous, rpm: nextRpm, speed: Math.round(68 + Math.sin(Date.now() / 1500) * 8), boost: Number((6.8 + Math.sin(Date.now() / 1100) * 2.1).toFixed(1)), throttle: Math.round(39 + Math.sin(Date.now() / 1200) * 9), afr: Number((14.6 + Math.sin(Date.now() / 1700) * 0.3).toFixed(1)), iat: Math.round(37 + Math.sin(Date.now() / 2200) * 3) };
-      });
-    }, 900);
-    return () => clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    if (!logging) return;
+    if (!logging || !live) return;
     const timer = setInterval(() => {
       const now = new Date();
       const time = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false });
       setRows((previous) => [{ time, snapshot: telemetry }, ...previous].slice(0, 20));
     }, 2800);
     return () => clearInterval(timer);
-  }, [logging, telemetry]);
+  }, [live, logging, telemetry]);
 
   const setUnits = (next: UnitSystem) => setUnitsState(next);
   const setPreset = (next: string) => { setPresetState(next); setGauges(PRESETS[next].gauges); AsyncStorage.setItem("n54dash.preset", next).catch(() => undefined); };
@@ -372,7 +365,7 @@ export default function HomeScreen() {
     ? <LogsView units={units} rows={rows} logging={logging} onToggleLogging={() => setLogging((previous) => !previous)} onExport={exportLog} />
     : screen === "setup"
       ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} diagnostics={usb.diagnostics} clearDiagnostics={usb.clearDiagnostics} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanComplete={scanComplete} onScan={runScan} />
-      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanning} scanComplete={scanComplete} onScan={runScan} />;
+      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanning} scanComplete={scanComplete} onScan={runScan} />;
 
   return (
     <ScreenContainer edges={["top", "left", "right"]} containerClassName="bg-[#0E1110]" safeAreaClassName="bg-[#0E1110]">

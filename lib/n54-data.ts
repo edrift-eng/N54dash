@@ -96,6 +96,7 @@ export function displayUnit(parameter: ParameterKey, units: UnitSystem) {
 }
 
 export function formatTelemetry(parameter: ParameterKey, value: number, units: UnitSystem) {
+  if (!Number.isFinite(value)) return "—";
   const decimals = PARAMETER_META[parameter].precision;
   return displayValue(parameter, value, units).toFixed(decimals);
 }
