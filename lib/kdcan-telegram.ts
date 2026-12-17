@@ -115,6 +115,18 @@ export function decodeKdcanCanTelegram(bytes: Uint8Array): KdcanCanTelegram {
   };
 }
 
+/** Decode the raw FTDI D-CAN ISO-TP response envelope used by INPA-compatible cables. */
+export function decodeDirectDcanResponse(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 4) throw new KdcanTelegramError("Direct D-CAN response is incomplete");
+  if (bytes[0] !== 0x01) throw new KdcanTelegramError(`Direct D-CAN returned status telegram 0x${bytes[0].toString(16).padStart(2, "0")}`);
+  const payloadLength = (bytes[1] << 8) | bytes[2];
+  if (bytes.length !== payloadLength + 4) throw new KdcanTelegramError("Direct D-CAN response length is invalid");
+  if (kdcanChecksum(bytes, bytes.length - 1) !== bytes[bytes.length - 1]) {
+    throw new KdcanTelegramError("Direct D-CAN response checksum mismatch");
+  }
+  return bytes.slice(3, 3 + payloadLength);
+}
+
 /** Adapter-info probe used to learn the type/version before CAN telegrams. */
 export function createAdapterInfoProbe(): Uint8Array {
   const probe = Uint8Array.from([0x82, 0xf1, 0xf1, 0xfd, 0xfd, 0x00]);

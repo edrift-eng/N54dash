@@ -6,6 +6,7 @@ import {
   KDCAN_FLAG_NO_ECHO,
   createAdapterInfoProbe,
   createEscapeModeProbe,
+  decodeDirectDcanResponse,
   decodeAdapterInfoResponse,
   decodeKdcanCanTelegram,
   encodeKdcanIsoTpTelegram,
@@ -68,6 +69,11 @@ describe("smart K+DCAN telegram codec", () => {
       0x82, 0xf1, 0xf1, 0xfd, 0x00, 0x02, 0x00, 0x09, 0x6c,
     ]);
     expect(decodeAdapterInfoResponse(response)).toEqual({ adapterType: 0x0002, adapterVersion: 0x0009 });
+  });
+
+  it("decodes the direct FTDI D-CAN response envelope", () => {
+    const response = Uint8Array.from([0x01, 0x00, 0x03, 0x62, 0xf1, 0x90, 0xe7]);
+    expect(decodeDirectDcanResponse(response)).toEqual(Uint8Array.from([0x62, 0xf1, 0x90]));
   });
 
   it("rejects ISO-TP on firmware too old for the extended CAN layout", () => {

@@ -58,3 +58,21 @@ The official product pages provide capability corroboration but no byte-level tr
 - MHD Flasher supports Android KDCAN cable connections, configurable gauges, CSV logging, and 50+ engine monitors: https://mhdtuning.com/pages/mhd-flasher
 
 CA Flash's supplied native library still statically indicates a direct FTDI manager and CAN start/send/read functions, but the stripped NativeAOT image does not reveal a trustworthy byte protocol. Therefore no CA Flash or MHD proprietary code or binary has been copied into N54 Dash.
+
+
+## Direct FTDI ISO-TP transport evidence (2026-12-17)
+
+The public EdiabasLib source provides a second, materially different path for standard FTDI D-CAN cables:
+
+- The USB UART remains 115200 baud, 8 data bits, no parity, 1 stop bit.
+- For ISO-TP, the host sends the UDS request bytes directly, without the `00 03` smart-adapter wrapper. A VIN request is therefore `22 F1 90`.
+- The adapter response is a transport envelope: type byte `01` for data, two-byte big-endian payload length, the unwrapped UDS response payload, and an additive checksum over the preceding bytes. Type `02` is a status telegram.
+- EdiabasLib parses the response payload as UDS data; a positive VIN response begins `62 F1 90`.
+
+Relevant public source sections:
+- https://github.com/uholeschak/ediabaslib/blob/master/EdiabasLib/EdiabasLib/EdInterfaceObd.cs
+- https://github.com/uholeschak/ediabaslib/blob/master/EdiabasLib/EdiabasLib/EdFtdiInterfaceAndroid.cs
+
+N54 Dash now keeps the smart-telegram attempt first, but when it times out it sends the raw UDS VIN request and parses the direct FTDI response envelope. It still requires a valid 17-character VIN before reporting an ECU session, and it reports the validated mode as `direct FTDI D-CAN` rather than inventing adapter firmware information. Tests cover the response envelope, checksum, VIN extraction, and fallback sequencing.
+
+The user’s latest log confirms the smart path is not merely missing one probe: the cable echoes ignition, escape, firmware, and the complete `00 03` CAN request without any adapter-info payload or CAN response. That is consistent with a cable that is operational but not implementing this smart-adapter command mode, making the direct FTDI path the evidence-supported next test.

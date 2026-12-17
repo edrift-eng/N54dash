@@ -2,6 +2,7 @@ import {
   createAdapterInfoProbe,
   createEscapeModeProbe,
   createIgnitionStatusProbe,
+  decodeDirectDcanResponse,
   decodeIgnitionStatusResponse,
   decodeAdapterInfoResponse,
   decodeKdcanCanTelegram,
@@ -16,7 +17,7 @@ export type KdcanByteWriter = (bytes: Uint8Array<ArrayBufferLike>) => Promise<nu
 
 export type KdcanVehicleValidation = {
   adapter: KdcanAdapterInfo;
-  adapterHandshake: "confirmed" | "fallback";
+  adapterHandshake: "confirmed" | "fallback" | "direct";
   usbBaudRate: number;
   canBaudRate: 500000 | 100000;
   canTxId: number;
@@ -102,6 +103,11 @@ function decodeIsoTpPayload(bytes: Uint8Array): Uint8Array | null {
 
 function extractPayload(buffer: Uint8Array): Uint8Array | null {
   if (buffer.length === 0) return null;
+  // Direct FTDI D-CAN responses begin with a transport type byte (0x01 data
+  // or 0x02 status). Keep them reserved for extractDirectDcanPayload below;
+  // otherwise a direct response containing 0x62 could be misread as a smart
+  // adapter's unwrapped UDS payload.
+  if (buffer[0] === 0x01 || buffer[0] === 0x02) return null;
 
   // Smart adapters normally return the ISO-TP diagnostic payload directly. A
   // few firmwares return the same CAN telegram wrapper used for requests, so
@@ -128,6 +134,13 @@ function extractPayload(buffer: Uint8Array): Uint8Array | null {
     if (candidate && (candidate[0] === 0x62 || candidate[0] === 0x7f)) return candidate;
   }
   return null;
+}
+
+function extractDirectDcanPayload(buffer: Uint8Array): Uint8Array | null {
+  if (buffer.length < 4 || buffer[0] !== 0x01) return null;
+  const payloadLength = (buffer[1] << 8) | buffer[2];
+  if (buffer.length < payloadLength + 4) return null;
+  return decodeDirectDcanResponse(buffer.slice(0, payloadLength + 4));
 }
 
 async function readUntil<T>(
@@ -227,7 +240,8 @@ export async function validateKdcCanVehicle(
       adapterHandshake = "fallback";
     }
 
-    const request = encodeKdcanIsoTpTelegram(Uint8Array.from([0x22, 0xf1, 0x90]), {
+    const vinRequest = Uint8Array.from([0x22, 0xf1, 0x90]);
+    const request = encodeKdcanIsoTpTelegram(vinRequest, {
       adapterType: adapter.adapterType,
       adapterVersion: adapter.adapterVersion,
       canTxId,
@@ -236,9 +250,32 @@ export async function validateKdcCanVehicle(
       connectCheck: false,
       disconnectAfterRequest: false,
     });
-    await writer(request);
-
-    const payload = await readUntil(reader, extractPayload, timeoutMs, "BMW ECU VIN response");
+    let payload: Uint8Array;
+    try {
+      await writer(request);
+      payload = await readUntil(reader, extractPayload, timeoutMs, "BMW ECU VIN response");
+    } catch (cause) {
+      // Standard FTDI INPA-compatible cables may not implement smart adapter
+      // telegrams. Their direct D-CAN path accepts the raw UDS request and
+      // returns a type/length/payload/checksum envelope instead.
+      if (!(cause instanceof KdcanVehicleValidationError) || !cause.message.includes("timed out")) throw cause;
+      await writer(vinRequest);
+      payload = await readUntil(reader, extractDirectDcanPayload, timeoutMs, "Direct FTDI D-CAN VIN response");
+      if (payload[0] === 0x7f) {
+        const code = payload.length >= 3 ? `0x${payload[2].toString(16).padStart(2, "0")}` : "unknown";
+        throw new KdcanVehicleValidationError(`BMW ECU rejected the direct VIN request (${code})`);
+      }
+      return {
+        adapter: { adapterType: 0, adapterVersion: 0 },
+        adapterHandshake: "direct",
+        usbBaudRate: KDCAN_USB_BAUD_RATE,
+        canBaudRate,
+        canTxId,
+        canRxId,
+        vin: extractVin(payload),
+        responsePayload: payload,
+      };
+    }
     if (payload[0] === 0x7f) {
       const code = payload.length >= 3 ? `0x${payload[2].toString(16).padStart(2, "0")}` : "unknown";
       throw new KdcanVehicleValidationError(`BMW ECU rejected the VIN request (${code})`);

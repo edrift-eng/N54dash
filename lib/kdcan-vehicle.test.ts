@@ -98,4 +98,28 @@ describe("K+DCAN vehicle validation", () => {
     expect(result.vin).toBe("WBA00000000000001");
     expect(writes).toHaveLength(4);
   });
+
+  it("falls back to the direct FTDI D-CAN response envelope", async () => {
+    const directResponse = Uint8Array.from([0x01, 0x00, 0x14, 0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0)), 0x00]);
+    directResponse[directResponse.length - 1] = kdcanChecksum(directResponse, directResponse.length - 1);
+    const writes: Uint8Array[] = [];
+    let reads = 0;
+    const result = await validateKdcCanVehicle(
+      async () => {
+        reads += 1;
+        if (reads === 1) return ignitionStatusResponse();
+        if (reads === 2) return createEscapeModeProbe();
+        if (reads === 3 || reads === 4) {
+          await new Promise((resolve) => setTimeout(resolve, 6));
+          return new Uint8Array(0);
+        }
+        return directResponse;
+      },
+      async (bytes) => { writes.push(bytes); return bytes.length; },
+      { timeoutMs: 5 },
+    );
+    expect(result.adapterHandshake).toBe("direct");
+    expect(result.vin).toBe("WBA00000000000001");
+    expect(Array.from(writes.at(-1) ?? [])).toEqual([0x22, 0xf1, 0x90]);
+  });
 });
