@@ -63,11 +63,13 @@ function hex(bytes: Uint8Array): string {
 function extractVin(payload: Uint8Array): string {
   const isUdsVin = payload.length >= 20 && payload[0] === 0x62 && payload[1] === 0xf1 && payload[2] === 0x90;
   const isKwpVin = payload.length >= 19 && payload[0] === 0x5a && payload[1] === 0x90;
-  if (!isUdsVin && !isKwpVin) {
+  const isObdVin = payload.length >= 19 && payload[0] === 0x49 && payload[1] === 0x02;
+  if (!isUdsVin && !isKwpVin && !isObdVin) {
     throw new KdcanVehicleValidationError("ECU returned an unexpected response to VIN request");
   }
 
-  const vin = ascii(payload.slice(isUdsVin ? 3 : 2)).replace(/[\u0000\r\n ]+$/g, "");
+  const start = isUdsVin ? 3 : isObdVin && payload[2] === 0x01 ? 3 : 2;
+  const vin = ascii(payload.slice(start)).replace(/[\u0000\r\n ]+$/g, "");
   if (!/^[A-Z0-9-]{17}$/.test(vin)) {
     throw new KdcanVehicleValidationError("ECU VIN response was present but did not contain a valid 17-character VIN");
   }
@@ -172,6 +174,21 @@ function extractKwpVinPayload(buffer: Uint8Array): Uint8Array | null {
     try {
       const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + frameLength));
       if (payload[0] === 0x5a && payload[1] === 0x90) return payload;
+    } catch {
+      // Ignore the request echo and unrelated bytes.
+    }
+  }
+  return null;
+}
+
+function extractObdVinPayload(buffer: Uint8Array): Uint8Array | null {
+  for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
+    const lengthWithoutChecksum = buffer[offset] & 0x3f;
+    const frameLength = lengthWithoutChecksum + 4;
+    if (lengthWithoutChecksum < 19 || offset + frameLength > buffer.length) continue;
+    try {
+      const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + frameLength));
+      if (payload[0] === 0x49 && payload[1] === 0x02) return payload;
     } catch {
       // Ignore the request echo and unrelated bytes.
     }
@@ -326,16 +343,41 @@ export async function validateKdcCanVehicle(
                 const casVinRequest = encodeBmwFastTelegram(Uint8Array.from([0x1a, 0x90]), 0xf1, 0x40);
                 await writer(casVinRequest);
                 payload = await readUntil(reader, extractKwpVinPayload, timeoutMs, "BMW KWP CAS VIN response");
-                return {
-                  adapter: { adapterType: 0, adapterVersion: 0 },
-                  adapterHandshake: "bmw-fast",
-                  usbBaudRate: KDCAN_USB_BAUD_RATE,
-                  canBaudRate,
-                  canTxId,
-                  canRxId,
-                  vin: extractVin(payload),
-                  responsePayload: payload,
-                };
+                try {
+                  return {
+                    adapter: { adapterType: 0, adapterVersion: 0 },
+                    adapterHandshake: "bmw-fast",
+                    usbBaudRate: KDCAN_USB_BAUD_RATE,
+                    canBaudRate,
+                    canTxId,
+                    canRxId,
+                    vin: extractVin(payload),
+                    responsePayload: payload,
+                  };
+                } catch {
+                  // Some E-series modules expose only a short VIN7/serial
+                  // fragment through 1A 90. Try standard OBD-II VIN mode.
+                  const obdVinRequest = Uint8Array.from([0x09, 0x02]);
+                  for (const target of [0x12, 0x40, 0xdf]) {
+                    try {
+                      await writer(encodeBmwFastTelegram(obdVinRequest, 0xf1, target));
+                      payload = await readUntil(reader, extractObdVinPayload, timeoutMs, `BMW OBD VIN response from 0x${target.toString(16)}`);
+                      return {
+                        adapter: { adapterType: 0, adapterVersion: 0 },
+                        adapterHandshake: "bmw-fast",
+                        usbBaudRate: KDCAN_USB_BAUD_RATE,
+                        canBaudRate,
+                        canTxId,
+                        canRxId,
+                        vin: extractVin(payload),
+                        responsePayload: payload,
+                      };
+                    } catch {
+                      // Try the next BMW ECU/functional address.
+                    }
+                  }
+                  throw new KdcanVehicleValidationError("BMW KWP DME/CAS identification returned only short identifiers; standard OBD VIN mode 09/02 was not answered");
+                }
               }
             } catch (kwpCause) {
               if (!(kwpCause instanceof KdcanVehicleValidationError) || !kwpCause.message.includes("timed out")) throw kwpCause;
