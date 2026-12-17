@@ -6,12 +6,27 @@ import {
   KDCAN_FLAG_NO_ECHO,
   createAdapterInfoProbe,
   createEscapeModeProbe,
+  decodeBmwFastTelegram,
   decodeDirectDcanResponse,
   decodeAdapterInfoResponse,
   decodeKdcanCanTelegram,
+  encodeBmwFastTelegram,
   encodeKdcanIsoTpTelegram,
   kdcanChecksum,
 } from "./kdcan-telegram";
+
+describe("BMW FAST framing", () => {
+  it("encodes the D-CAN VIN request with length, addresses, and additive checksum", () => {
+    const frame = encodeBmwFastTelegram(Uint8Array.from([0x22, 0xf1, 0x90]));
+    expect(Array.from(frame)).toEqual([0x03, 0xf1, 0xf1, 0x22, 0xf1, 0x90, 0x88]);
+  });
+
+  it("decodes a valid BMW FAST VIN response", () => {
+    const payload = Uint8Array.from([0x62, 0xf1, 0x90, ...Array.from("WBA00000000000001").map((char) => char.charCodeAt(0))]);
+    const frame = encodeBmwFastTelegram(payload);
+    expect(Array.from(decodeBmwFastTelegram(frame))).toEqual(Array.from(payload));
+  });
+});
 
 describe("smart K+DCAN telegram codec", () => {
   it("builds the validated extended ISO-TP telegram layout", () => {

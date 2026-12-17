@@ -127,6 +127,37 @@ export function decodeDirectDcanResponse(bytes: Uint8Array): Uint8Array {
   return bytes.slice(3, 3 + payloadLength);
 }
 
+/**
+ * Build a BMW FAST telegram for a serial D-CAN transport.
+ *
+ * The first byte contains the telegram length excluding the checksum and
+ * excluding the first byte itself. The two address bytes are followed by the
+ * diagnostic payload and an additive checksum over all preceding bytes.
+ */
+export function encodeBmwFastTelegram(payload: Uint8Array, sourceAddress = 0xf1, targetAddress = 0xf1): Uint8Array {
+  if (payload.length > 0x3f) throw new KdcanTelegramError("BMW FAST telegram payload is too large");
+  const telegram = new Uint8Array(payload.length + 4);
+  telegram[0] = payload.length;
+  telegram[1] = targetAddress;
+  telegram[2] = sourceAddress;
+  telegram.set(payload, 3);
+  telegram[telegram.length - 1] = kdcanChecksum(telegram, telegram.length - 1);
+  return telegram;
+}
+
+/** Decode a complete BMW FAST telegram and return its diagnostic payload. */
+export function decodeBmwFastTelegram(bytes: Uint8Array): Uint8Array {
+  if (bytes.length < 5) throw new KdcanTelegramError("BMW FAST telegram is incomplete");
+  const lengthWithoutChecksum = bytes[0] & 0x3f;
+  if (lengthWithoutChecksum === 0 || lengthWithoutChecksum + 4 !== bytes.length) {
+    throw new KdcanTelegramError("BMW FAST telegram length is invalid");
+  }
+  if (kdcanChecksum(bytes, bytes.length - 1) !== bytes[bytes.length - 1]) {
+    throw new KdcanTelegramError("BMW FAST telegram checksum mismatch");
+  }
+  return bytes.slice(3, 3 + lengthWithoutChecksum);
+}
+
 /** Adapter-info probe used to learn the type/version before CAN telegrams. */
 export function createAdapterInfoProbe(): Uint8Array {
   const probe = Uint8Array.from([0x82, 0xf1, 0xf1, 0xfd, 0xfd, 0x00]);

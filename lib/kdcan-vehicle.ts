@@ -5,7 +5,9 @@ import {
   decodeDirectDcanResponse,
   decodeIgnitionStatusResponse,
   decodeAdapterInfoResponse,
+  decodeBmwFastTelegram,
   decodeKdcanCanTelegram,
+  encodeBmwFastTelegram,
   encodeKdcanIsoTpTelegram,
   KDCAN_USB_BAUD_RATE,
   type KdcanAdapterInfo,
@@ -17,7 +19,7 @@ export type KdcanByteWriter = (bytes: Uint8Array<ArrayBufferLike>) => Promise<nu
 
 export type KdcanVehicleValidation = {
   adapter: KdcanAdapterInfo;
-  adapterHandshake: "confirmed" | "fallback" | "direct";
+  adapterHandshake: "confirmed" | "fallback" | "bmw-fast" | "direct";
   usbBaudRate: number;
   canBaudRate: 500000 | 100000;
   canTxId: number;
@@ -143,6 +145,21 @@ function extractDirectDcanPayload(buffer: Uint8Array): Uint8Array | null {
   return decodeDirectDcanResponse(buffer.slice(0, payloadLength + 4));
 }
 
+function extractBmwFastPayload(buffer: Uint8Array): Uint8Array | null {
+  for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
+    const lengthWithoutChecksum = buffer[offset] & 0x3f;
+    const frameLength = lengthWithoutChecksum + 4;
+    if (lengthWithoutChecksum < 4 || frameLength > MAX_FRAME_LENGTH || offset + frameLength > buffer.length) continue;
+    try {
+      const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + frameLength));
+      if (payload[0] === 0x62 || payload[0] === 0x7f) return payload;
+    } catch {
+      // Echoes and unrelated serial bytes are ignored until a valid ECU frame arrives.
+    }
+  }
+  return null;
+}
+
 async function readUntil<T>(
   reader: KdcanByteReader,
   parser: (buffer: Uint8Array) => T | null,
@@ -255,10 +272,35 @@ export async function validateKdcCanVehicle(
       await writer(request);
       payload = await readUntil(reader, extractPayload, timeoutMs, "BMW ECU VIN response");
     } catch (cause) {
-      // Standard FTDI INPA-compatible cables may not implement smart adapter
-      // telegrams. Their direct D-CAN path accepts the raw UDS request and
-      // returns a type/length/payload/checksum envelope instead.
+      // Standard FTDI D-CAN cables use BMW FAST framing on the UART. This is
+      // distinct from the smart adapter telegram above and from a bare UDS
+      // payload. The public D-CAN implementation sends this frame first.
       if (!(cause instanceof KdcanVehicleValidationError) || !cause.message.includes("timed out")) throw cause;
+      const bmwFastRequest = encodeBmwFastTelegram(vinRequest);
+      try {
+        await writer(bmwFastRequest);
+        payload = await readUntil(reader, extractBmwFastPayload, timeoutMs, "BMW FAST D-CAN VIN response");
+        if (payload[0] === 0x7f) {
+          const code = payload.length >= 3 ? `0x${payload[2].toString(16).padStart(2, "0")}` : "unknown";
+          throw new KdcanVehicleValidationError(`BMW ECU rejected the BMW FAST VIN request (${code})`);
+        }
+        return {
+          adapter: { adapterType: 0, adapterVersion: 0 },
+          adapterHandshake: "bmw-fast",
+          usbBaudRate: KDCAN_USB_BAUD_RATE,
+          canBaudRate,
+          canTxId,
+          canRxId,
+          vin: extractVin(payload),
+          responsePayload: payload,
+        };
+      } catch (bmwFastCause) {
+        if (!(bmwFastCause instanceof KdcanVehicleValidationError) || !bmwFastCause.message.includes("timed out")) throw bmwFastCause;
+      }
+
+      // Keep the raw UDS/envelope attempt for older or vendor-specific FTDI
+      // firmware. It remains useful evidence when the cable does not speak
+      // BMW FAST, but is deliberately tried only after the documented frame.
       await writer(vinRequest);
       payload = await readUntil(reader, extractDirectDcanPayload, timeoutMs, "Direct FTDI D-CAN VIN response");
       if (payload[0] === 0x7f) {
