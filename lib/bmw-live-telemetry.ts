@@ -14,7 +14,11 @@ const PID_BY_PARAMETER: Array<[ParameterKey, number]> = [
   ["throttle", 0x11],
   ["stft", 0x06],
   ["ltft", 0x07],
-  ["oil", 0x5c],
+  // Enhanced channels documented by the public OpenBimmer N54-capable PID map.
+  ["afr", 0x24],
+  ["afr", 0x34],
+  ["boost", 0x70],
+  ["boost", 0x87],
 ];
 
 function appendBytes(a: Uint8Array<ArrayBufferLike>, b: Uint8Array<ArrayBufferLike>): Uint8Array<ArrayBufferLike> {
@@ -55,7 +59,7 @@ async function requestObdPid(reader: LiveReader, writer: LiveWriter, pid: number
   throw new Error(`OBD PID ${pid.toString(16).padStart(2, "0")} timed out`);
 }
 
-function decodePid(parameter: ParameterKey, payload: Uint8Array): number | undefined {
+function decodePid(parameter: ParameterKey, payload: Uint8Array, pid: number): number | undefined {
   if (payload.length < 3) return undefined;
   const a = payload[2];
   const b = payload[3] ?? 0;
@@ -67,7 +71,26 @@ function decodePid(parameter: ParameterKey, payload: Uint8Array): number | undef
     case "throttle": return (a * 100) / 255;
     case "stft": return ((a - 128) * 100) / 128;
     case "ltft": return ((a - 128) * 100) / 128;
-    case "oil": return a - 40;
+    case "afr": {
+      if (payload.length < 4) return undefined;
+      const lambda = ((payload[2] << 8) | payload[3]) / 32768;
+      return lambda > 0 ? lambda * 14.7 : undefined;
+    }
+    case "boost": {
+      // 0x70 and 0x87 report absolute pressure in kPa on the documented
+      // BMW-capable OBD map. Convert to gauge psi using standard pressure.
+      if (pid === 0x70) {
+        if (payload.length < 7 || (payload[2] & 0x02) === 0) return undefined;
+        const absoluteKpa = ((payload[5] << 8) | payload[6]) / 32;
+        return (absoluteKpa - 101.3) * 0.1450377;
+      }
+      if (pid === 0x87) {
+        if (payload.length < 5 || (payload[2] & 0x01) === 0) return undefined;
+        const absoluteKpa = ((payload[3] << 8) | payload[4]) / 32;
+        return (absoluteKpa - 101.3) * 0.1450377;
+      }
+      return undefined;
+    }
     default: return undefined;
   }
 }
@@ -83,7 +106,7 @@ export async function pollN54Obd(
   for (const [parameter, pid] of PID_BY_PARAMETER) {
     try {
       const payload = await requestObdPid(reader, writer, pid);
-      const value = decodePid(parameter, payload);
+      const value = decodePid(parameter, payload, pid);
       if (value !== undefined && Number.isFinite(value)) sample[parameter] = value;
     } catch (error) {
       onDiagnostic?.(`LIVE PID ${pid.toString(16).padStart(2, "0")} unavailable: ${error instanceof Error ? error.message : String(error)}`);
