@@ -5,6 +5,7 @@ export type BmwDtc = {
   code: string;
   status: number;
   description: string;
+  resolution: string;
 };
 
 export type BmwDtcModule = {
@@ -16,6 +17,7 @@ export type BmwDtcModule = {
 
 export type BmwDtcScanResult = {
   module: string;
+  label: string;
   target: number;
   supported: boolean;
   responsePayload?: Uint8Array;
@@ -68,7 +70,18 @@ function hex(value: number, width: number): string {
 }
 
 function descriptionFor(module: string, code: string): string {
-  return `BMW ${module} fault ${code}`;
+  return `BMW ${module} fault ${code}; the module-specific text is not yet decoded in the app.`;
+}
+
+function resolutionFor(module: string): string {
+  const moduleChecks: Record<string, string> = {
+    DME: "Check the engine harness, power/grounds, related sensor or actuator, and read freeze-frame data with a BMW-capable tool before clearing.",
+    FRM: "Check battery voltage, FRM power/grounds, door/window/light wiring and water intrusion around the footwell before attempting module repair or replacement.",
+    KOMBI: "Check battery voltage, terminal connections and the instrument-cluster power/CAN wiring; confirm the fault with a BMW-capable scan tool.",
+    DSC: "Check battery voltage, wheel-speed sensors, ABS wiring and hydraulic-unit connections; do not drive until safety-related faults are assessed.",
+    ACSM: "Treat airbag/occupant-safety faults as safety-critical; inspect connectors and wiring only with the correct safety procedure and have the restraint system professionally diagnosed.",
+  };
+  return moduleChecks[module] ?? "Read the module's freeze-frame/details with ISTA or another BMW-capable tool, inspect power/grounds and CAN wiring, repair the underlying cause, then clear and rescan.";
 }
 
 /**
@@ -78,10 +91,10 @@ function descriptionFor(module: string, code: string): string {
  */
 export function parseBmwDtcResponse(payload: Uint8Array, module: BmwDtcModule): BmwDtcScanResult {
   if (payload.length >= 3 && payload[0] === 0x7f) {
-    return { module: module.id, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} rejected DTC read (NRC 0x${hex(payload[2], 2)})` };
+    return { module: module.id, label: module.label, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} rejected DTC read (NRC 0x${hex(payload[2], 2)})` };
   }
   if (payload.length < 2 || (payload[0] !== 0x58 && payload[0] !== 0x59)) {
-    return { module: module.id, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} returned an unrecognised DTC response` };
+    return { module: module.id, label: module.label, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} returned an unrecognised DTC response` };
   }
 
   const count = payload[0] === 0x58 ? payload[1] : undefined;
@@ -95,10 +108,11 @@ export function parseBmwDtcResponse(payload: Uint8Array, module: BmwDtcModule): 
     const status = payload[cursor + 2];
     if (raw === 0) continue;
     const code = `0x${hex(raw, 4)}`;
-    dtcs.push({ module: module.id, code, status, description: descriptionFor(module.id, code) });
+    dtcs.push({ module: module.id, code, status, description: descriptionFor(module.id, code), resolution: resolutionFor(module.id) });
   }
   return {
     module: module.id,
+    label: module.label,
     target: module.target,
     supported: true,
     responsePayload: payload,

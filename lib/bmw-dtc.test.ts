@@ -20,7 +20,7 @@ describe("BMW DME DTC protocol", () => {
   it("parses a four-byte DTC record", () => {
     const frame = encodeBmwFastTelegram(Uint8Array.from([0x58, 0x01, 0x12, 0x34, 0x28]));
     const result = parseBmwFastDtcFrame(frame);
-    expect(result?.dtcs).toEqual([{ module: "DME", code: "0x1234", status: 0x28, description: "BMW DME fault 0x1234" }]);
+    expect(result?.dtcs).toEqual([{ module: "DME", code: "0x1234", status: 0x28, description: "BMW DME fault 0x1234; the module-specific text is not yet decoded in the app.", resolution: "Check the engine harness, power/grounds, related sensor or actuator, and read freeze-frame data with a BMW-capable tool before clearing." }]);
   });
 
   it("reports a BMW negative response without fabricating a code", () => {

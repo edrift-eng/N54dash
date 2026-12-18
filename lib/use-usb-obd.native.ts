@@ -227,7 +227,7 @@ export function useUsbObd(): UsbObdController {
             }
           }
         }
-        const result = parsed ?? { module: module.id, target: module.target, supported: false, dtcs: [], message: `${module.id} did not respond` };
+        const result = parsed ?? { module: module.id, label: module.label, target: module.target, supported: false, dtcs: [], message: `${module.id} did not respond` };
         results.push(result);
         addDiagnostic(`DTC RESULT ${result.message}`);
         await new Promise((resolve) => setTimeout(resolve, 100));

@@ -3,6 +3,7 @@ import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
+  Linking,
   Platform,
   Pressable,
   ScrollView,
@@ -122,6 +123,7 @@ function DashboardView({
   scanning,
   dtcScans,
   onScan,
+  onFaultModule,
 }: {
   telemetry: TelemetrySnapshot;
   units: UnitSystem;
@@ -138,6 +140,7 @@ function DashboardView({
   scanning: boolean;
   dtcScans: BmwDtcScanResult[];
   onScan: () => void;
+  onFaultModule: (scan: BmwDtcScanResult) => void;
 }) {
   const hero = gauges.find((gauge) => gauge.id === "hero") ?? DEFAULT_GAUGES[0];
   const secondary = gauges.filter((gauge) => gauge.id !== "hero");
@@ -219,7 +222,7 @@ function DashboardView({
         </View>
         <Text style={styles.scanBody}>{dtcScans.length ? `${dtcScans.filter((scan) => scan.supported).length} module(s) responded; ${dtcScans.reduce((count, scan) => count + scan.dtcs.length, 0)} fault(s) reported.` : "Reads DME, DSC, EGS, KOMBI, gear, FRM, EPS and ACSM over BMW FAST. Each result is shown only after a real response."}</Text>
         {dtcScans.map((scan) => <Text key={scan.module} style={styles.scanBody}>{scan.module}: {scan.message}{scan.dtcs.length ? ` · ${scan.dtcs.map((dtc) => `${dtc.code} (0x${dtc.status.toString(16).padStart(2, "0").toUpperCase()})`).join(", ")}` : ""}</Text>)}
-        <View style={styles.moduleRow}>{MODULES.map((module) => { const result = dtcScans.find((scan) => scan.module === module); return <View key={module} style={styles.moduleChip}><View style={[styles.moduleDot, { backgroundColor: result?.supported ? C.lime : result ? C.red : C.muted }]} /><Text style={styles.moduleText}>{module}{result ? result.supported ? " checked" : " no response" : " pending"}</Text></View>; })}</View>
+        <View style={styles.moduleRow}>{MODULES.map((module) => { const result = dtcScans.find((scan) => scan.module === module); const hasFault = Boolean(result?.dtcs.length); return <Pressable key={module} disabled={!hasFault} onPress={() => result && onFaultModule(result)} style={styles.moduleChip}><View style={[styles.moduleDot, { backgroundColor: hasFault ? C.red : result?.supported ? C.lime : result ? C.red : C.muted }]} /><Text style={styles.moduleText}>{module}{hasFault ? " FAULT" : result ? result.supported ? " clear" : " no response" : " pending"}</Text></Pressable>; })}</View>
       </View>
 
       <View style={styles.footerNote}><Text style={styles.footerNoteText}>Generic OBD-II + BMW-specific PID model</Text><Text style={styles.footerNoteText}>v0.1 prototype</Text></View>
@@ -244,6 +247,11 @@ function LogsView({ units, rows, logging, onToggleLogging, onExport }: { units: 
       <View style={styles.logCallout}><Text style={styles.calloutMark}>i</Text><Text style={styles.calloutText}>This preview stores log rows locally in the session. The Android build can share the exported CSV to Files, Drive or your tuning workflow.</Text></View>
     </ScrollView>
   );
+}
+
+function FaultDetailsModal({ scan, onClose }: { scan: BmwDtcScanResult | null; onClose: () => void }) {
+  const searchUnknown = (code: string) => { const query = encodeURIComponent(`BMW ${scan?.module ?? "module"} fault code ${code} E88 N54`); void Linking.openURL(`https://www.google.com/search?q=${query}`); };
+  return <Modal transparent animationType="slide" visible={Boolean(scan)} onRequestClose={onClose}><View style={styles.modalBackdrop}><View style={styles.modalSheet}><View style={styles.modalHandle} /><View style={styles.modalHeader}><View><Text style={styles.sectionEyebrow}>BMW FAULT DETAILS</Text><Text style={styles.modalTitle}>{scan?.module}</Text></View><Pressable onPress={onClose}><Text style={styles.modalClose}>CLOSE</Text></Pressable></View><Text style={styles.scanBody}>{scan?.label} · target 0x{scan?.target.toString(16).padStart(2, "0").toUpperCase()}</Text>{scan?.dtcs.map((dtc) => <View key={`${dtc.module}-${dtc.code}`} style={styles.faultDetailCard}><Pressable onPress={() => searchUnknown(dtc.code)}><Text style={styles.faultCodeLink}>{dtc.code} · STATUS 0x{dtc.status.toString(16).padStart(2, "0").toUpperCase()} · SEARCH GOOGLE</Text></Pressable><Text style={styles.faultDetailText}>{dtc.description}</Text><Text style={styles.modalLabel}>POSSIBLE RESOLUTION</Text><Text style={styles.faultDetailText}>{dtc.resolution}</Text></View>)}<Text style={styles.setupDisclaimer}>The code description is conservative because BMW codes can be module/software-specific. Tap the code to search Google, or confirm it with ISTA/freeze-frame data before replacing parts or clearing safety faults.</Text><Pressable onPress={onClose} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DONE</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable></View></View></Modal>;
 }
 
 function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, usbStatus, usbDevices, usbError, validation, diagnostics, clearDiagnostics, onRefreshUsb, onUsbConnect, scanning, dtcScans, onScan }: { adapter: AdapterType; setAdapter: (adapter: AdapterType) => void; connected: boolean; onConnect: () => void; onDisconnect: () => void; usbStatus: UsbStatus; usbDevices: UsbDevice[]; usbError: string | null; validation: KdcanVehicleValidation | null; diagnostics: string[]; clearDiagnostics: () => void; onRefreshUsb: () => void; onUsbConnect: (deviceName?: string) => void; scanning: boolean; dtcScans: BmwDtcScanResult[]; onScan: () => void }) {
@@ -297,6 +305,7 @@ export default function HomeScreen() {
   const [adapter, setAdapter] = useState<AdapterType>("Wired");
   const [logging, setLogging] = useState(false);
   const [selectedGauge, setSelectedGauge] = useState<string | null>(null);
+  const [selectedFaultModule, setSelectedFaultModule] = useState<BmwDtcScanResult | null>(null);
   const [rows, setRows] = useState<LogRow[]>([]);
   const usb = useUsbObd();
   const { devices: usbDevices, status: usbStatus, error: usbError, validation, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, scanDtcs, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
@@ -365,7 +374,7 @@ export default function HomeScreen() {
     ? <LogsView units={units} rows={rows} logging={logging} onToggleLogging={() => setLogging((previous) => !previous)} onExport={exportLog} />
     : screen === "setup"
       ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} diagnostics={usb.diagnostics} clearDiagnostics={usb.clearDiagnostics} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} />
-      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} />;
+      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} onFaultModule={setSelectedFaultModule} />;
 
   return (
     <ScreenContainer edges={["top", "left", "right"]} containerClassName="bg-[#0E1110]" safeAreaClassName="bg-[#0E1110]">
@@ -373,6 +382,7 @@ export default function HomeScreen() {
         {body}
         <BottomNav screen={screen} onChange={setScreen} />
         <GaugeConfigModal selectedGauge={selectedGauge} gauges={gauges} setGauges={setGauges} onClose={() => setSelectedGauge(null)} />
+        <FaultDetailsModal scan={selectedFaultModule} onClose={() => setSelectedFaultModule(null)} />
         <View style={{ height: Math.max(insets.bottom, 8) }} />
       </View>
     </ScreenContainer>
@@ -535,4 +545,7 @@ const styles = StyleSheet.create({
   parameterChipText: { color: C.muted, fontSize: 10, fontWeight: "800" },
   parameterChipTextActive: { color: C.lime },
   modalHint: { color: C.muted, fontSize: 10, marginTop: -3 },
+  faultDetailCard: { backgroundColor: C.panelRaised, borderColor: C.border, borderWidth: 1, borderRadius: 10, padding: 11, gap: 7 },
+  faultCodeLink: { color: C.blue, fontSize: 11, fontWeight: "900", textDecorationLine: "underline" },
+  faultDetailText: { color: C.text, fontSize: 11, lineHeight: 16 },
 });
