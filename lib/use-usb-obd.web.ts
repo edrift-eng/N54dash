@@ -8,5 +8,6 @@ export function useUsbObd(): UsbObdController {
   const refresh = useCallback(async () => undefined, []);
   const connect = useCallback(async () => false, []);
   const disconnect = useCallback(async () => undefined, []);
-  return { devices: [], status, error, validation: null, diagnostics: ["USB diagnostics are available in the Android native build."], liveTelemetry: null, lastLiveSampleAt: null, refresh, connect, disconnect, clearDiagnostics: () => undefined };
+  const scanDtcs = useCallback(async () => null, []);
+  return { devices: [], status, error, validation: null, diagnostics: ["USB diagnostics are available in the Android native build."], liveTelemetry: null, lastLiveSampleAt: null, dtcScan: null, scanningDtcs: false, scanDtcs, refresh, connect, disconnect, clearDiagnostics: () => undefined };
 }
