@@ -59,6 +59,12 @@ The sample configuration includes XML-style ECU/job definitions and exposes conc
 
 The sample configuration also contains `<read_errors ...>` entries and multiple `sgbd` ECU definitions, demonstrating that Deep OBD uses ECU files plus named EDIABAS jobs/results rather than generic OBD-II PIDs alone.
 
+## MHD targeted static analysis update
+
+The supplied MHD 5.44 APK was inspected as a .NET MAUI/native-AOT application. The base APK has no readable protocol configuration or packet transcript. The arm64 split contains `libaot-MHD_App.dll.so`, `libaot-FTDI_Bind.dll.so`, and framework networking libraries, but string/offset searches exposed only generic `System.Net.Sockets`, FTDI, KWP/CAN/ENET labels and a `35000` literal. No byte-level MHD handshake, authenticated session format, verified `192.168.4.1` endpoint, or proprietary frame schema could be established from the supplied static artifacts. The app therefore must not claim MHD Universal compatibility or send guessed MHD commands.
+
+The clean-room implementation added separately to N54 Dash uses the documented ELM327 interface, not MHD code: it enables CAN headers, configures BMW FAST extended addressing and flow control (`ATSH6F1`, `ATCEAxx`, `ATCRA6xx`, `ATFCSH6F1`, `ATFCSD300000`, `ATFCSM1`), validates a real DME `5A 80` identify response, and only then offers serialized BMW module DTC reads/clears. Generic OBD-II remains available when a dongle does not pass the BMW FAST probe. A user-supplied packet capture or verbatim connection transcript from an MHD adapter would be required for further MHD interoperability work; no credentials, licensing bypass, proprietary code, or binary was copied.
+
 Important user-visible strings found in Deep OBD:
 - “For BMW vehicles with DS2 protocol always scan all ECUs (slow)”
 - “A connection of the adapter pins 7 and 8 is required to detect more ECUs.”
