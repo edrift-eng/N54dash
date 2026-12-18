@@ -6,11 +6,11 @@ import { encodeBmwFastTelegram } from "./kdcan-telegram";
 describe("BMW DME DTC protocol", () => {
   it("builds a BMW FAST report-DTC request for DME 0x12", () => {
     const frame = createDmeDtcReadRequest();
-    expect(Array.from(frame.slice(0, 6))).toEqual([0x83, 0x12, 0xf1, 0x19, 0x02, 0xff]);
+    expect(Array.from(frame.slice(0, 7))).toEqual([0x84, 0x12, 0xf1, 0x18, 0x02, 0xff, 0xff]);
   });
 
   it("parses a positive no-fault response", () => {
-    const frame = encodeBmwFastTelegram(Uint8Array.from([0x59, 0x02, 0xff]));
+    const frame = encodeBmwFastTelegram(Uint8Array.from([0x58, 0x00]));
     const result = parseBmwFastDtcFrame(frame);
     expect(result?.supported).toBe(true);
     expect(result?.dtcs).toEqual([]);
@@ -18,9 +18,9 @@ describe("BMW DME DTC protocol", () => {
   });
 
   it("parses a four-byte DTC record", () => {
-    const frame = encodeBmwFastTelegram(Uint8Array.from([0x59, 0x02, 0xff, 0x12, 0x34, 0x56, 0x28]));
+    const frame = encodeBmwFastTelegram(Uint8Array.from([0x58, 0x01, 0x12, 0x34, 0x28]));
     const result = parseBmwFastDtcFrame(frame);
-    expect(result?.dtcs).toEqual([{ module: "DME", code: "0x123456", status: 0x28, description: "BMW DME fault 0x123456" }]);
+    expect(result?.dtcs).toEqual([{ module: "DME", code: "0x1234", status: 0x28, description: "BMW DME fault 0x1234" }]);
   });
 
   it("reports a BMW negative response without fabricating a code", () => {

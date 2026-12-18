@@ -24,34 +24,43 @@ export type BmwDtcScanResult = {
 };
 
 /**
- * BMW FAST target addresses used by the E-series diagnostic path. The first
- * five are present in the supplied BMW specifications/reference jobs. FRM,
- * EPS and ACSM are candidate addresses and remain explicitly labelled until
- * the vehicle answers them.
+ * E8x/E9x BN2000 module targets from the supplied 2008 E88 N54 reference.
+ * These are intentionally limited to likely/automatic-equipment modules so a
+ * scan does not spend a long time probing unrelated optional equipment.
  */
 export const BMW_DTC_MODULES: BmwDtcModule[] = [
+  { id: "JBBF", label: "Junction box/gateway", target: 0x00, addressConfidence: "confirmed" },
+  { id: "ACSM", label: "Airbag/crash safety", target: 0x01, addressConfidence: "confirmed" },
+  { id: "SZL", label: "Steering column switch cluster", target: 0x02, addressConfidence: "confirmed" },
   { id: "DME", label: "Engine controller", target: 0x12, addressConfidence: "confirmed" },
-  { id: "DSC", label: "Dynamic stability control", target: 0x29, addressConfidence: "confirmed" },
-  { id: "EGS", label: "Transmission controller", target: 0x18, addressConfidence: "confirmed" },
+  { id: "EKP", label: "Electric fuel pump", target: 0x17, addressConfidence: "confirmed" },
+  { id: "EGS", label: "Automatic transmission", target: 0x18, addressConfidence: "confirmed" },
+  { id: "CVM", label: "Convertible top", target: 0x24, addressConfidence: "candidate" },
+  { id: "DSC", label: "Stability control/ABS", target: 0x29, addressConfidence: "confirmed" },
+  { id: "CAS", label: "Car access/immobiliser", target: 0x40, addressConfidence: "confirmed" },
+  { id: "FZD", label: "Roof function centre", target: 0x56, addressConfidence: "candidate" },
   { id: "KOMBI", label: "Instrument cluster", target: 0x60, addressConfidence: "confirmed" },
-  { id: "GEAR", label: "Gear selector/module", target: 0x63, addressConfidence: "confirmed" },
-  { id: "FRM", label: "Footwell module", target: 0x72, addressConfidence: "candidate" },
-  { id: "EPS", label: "Electric power steering", target: 0x30, addressConfidence: "candidate" },
-  { id: "ACSM", label: "Crash safety module", target: 0x56, addressConfidence: "candidate" },
+  { id: "FRM", label: "Footwell module", target: 0x72, addressConfidence: "confirmed" },
+  { id: "IHKA", label: "Automatic climate control", target: 0x78, addressConfidence: "candidate" },
 ];
 
-/** UDS/KWP report-DTC-by-status-mask request. */
+/** BMW KWP2000/BMW FAST read-all-faults request for E8x/E9x BN2000. */
 export function createBmwDtcReadRequest(target: number): Uint8Array {
-  return encodeBmwFastTelegram(Uint8Array.from([0x19, 0x02, 0xff]), 0xf1, target);
+  return encodeBmwFastTelegram(Uint8Array.from([0x18, 0x02, 0xff, 0xff]), 0xf1, target);
 }
 
 export function createDmeDtcReadRequest(): Uint8Array {
   return createBmwDtcReadRequest(0x12);
 }
 
-/** UDS clearDiagnosticInformation request. Not exposed in the UI yet. */
+/** BMW KWP2000 clear-all-faults request. Not exposed in the UI yet. */
 export function createDmeDtcClearRequest(): Uint8Array {
-  return encodeBmwFastTelegram(Uint8Array.from([0x14, 0xff, 0xff, 0xff]), 0xf1, 0x12);
+  return encodeBmwFastTelegram(Uint8Array.from([0x14, 0xff, 0xff]), 0xf1, 0x12);
+}
+
+/** BMW KWP2000 ECU identification request recommended before probing. */
+export function createBmwIdentifyRequest(target: number): Uint8Array {
+  return encodeBmwFastTelegram(Uint8Array.from([0x1a, 0x80]), 0xf1, target);
 }
 
 function hex(value: number, width: number): string {
@@ -62,22 +71,30 @@ function descriptionFor(module: string, code: string): string {
   return `BMW ${module} fault ${code}`;
 }
 
+/**
+ * Parse the E-series KWP positive response:
+ *   58 count [code-hi code-lo status] * count
+ * A UDS 59 response is also accepted for compatibility with newer modules.
+ */
 export function parseBmwDtcResponse(payload: Uint8Array, module: BmwDtcModule): BmwDtcScanResult {
   if (payload.length >= 3 && payload[0] === 0x7f) {
     return { module: module.id, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} rejected DTC read (NRC 0x${hex(payload[2], 2)})` };
   }
-  if (payload.length < 2 || payload[0] !== 0x59 || payload[1] !== 0x02) {
+  if (payload.length < 2 || (payload[0] !== 0x58 && payload[0] !== 0x59)) {
     return { module: module.id, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} returned an unrecognised DTC response` };
   }
 
-  const candidates = [3, 2].filter((offset) => (payload.length - offset) >= 4 && (payload.length - offset) % 4 === 0);
-  const offset = candidates[0] ?? 3;
+  const count = payload[0] === 0x58 ? payload[1] : undefined;
+  const offset = payload[0] === 0x58 ? 2 : 3;
+  const available = Math.floor((payload.length - offset) / 3);
+  const recordCount = Math.min(count ?? available, available);
   const dtcs: BmwDtc[] = [];
-  for (let index = offset; index + 3 < payload.length; index += 4) {
-    const raw = (payload[index] << 16) | (payload[index + 1] << 8) | payload[index + 2];
-    const status = payload[index + 3];
+  for (let index = 0; index < recordCount; index += 1) {
+    const cursor = offset + index * 3;
+    const raw = (payload[cursor] << 8) | payload[cursor + 1];
+    const status = payload[cursor + 2];
     if (raw === 0) continue;
-    const code = `0x${hex(raw, 6)}`;
+    const code = `0x${hex(raw, 4)}`;
     dtcs.push({ module: module.id, code, status, description: descriptionFor(module.id, code) });
   }
   return {
@@ -90,7 +107,7 @@ export function parseBmwDtcResponse(payload: Uint8Array, module: BmwDtcModule): 
   };
 }
 
-export function parseBmwFastDtcFrame(frame: Uint8Array, module: BmwDtcModule = BMW_DTC_MODULES[0]): BmwDtcScanResult | null {
+export function parseBmwFastDtcFrame(frame: Uint8Array, module: BmwDtcModule = BMW_DTC_MODULES[3]): BmwDtcScanResult | null {
   try {
     return parseBmwDtcResponse(decodeBmwFastTelegram(frame), module);
   } catch {
@@ -98,7 +115,6 @@ export function parseBmwFastDtcFrame(frame: Uint8Array, module: BmwDtcModule = B
   }
 }
 
-/** Backward-compatible DME parser for callers that already have a payload. */
 export function parseDmeDtcResponse(payload: Uint8Array): BmwDtcScanResult {
-  return parseBmwDtcResponse(payload, BMW_DTC_MODULES[0]);
+  return parseBmwDtcResponse(payload, BMW_DTC_MODULES[3]);
 }

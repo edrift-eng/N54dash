@@ -196,7 +196,7 @@ export function useUsbObd(): UsbObdController {
     }
     setScanningDtcs(true);
     scanningRef.current = true;
-    addDiagnostic(`DTC scan started: probing ${BMW_DTC_MODULES.map((module) => `${module.id}=0x${module.target.toString(16)}`).join(" ")}`);
+    addDiagnostic(`DTC scan started: KWP service 18 02 FF FF; probing ${BMW_DTC_MODULES.map((module) => `${module.id}=0x${module.target.toString(16)}`).join(" ")}`);
     const results: BmwDtcScanResult[] = [];
     try {
       await new Promise((resolve) => setTimeout(resolve, 350));
@@ -213,7 +213,7 @@ export function useUsbObd(): UsbObdController {
           addDiagnostic(`DTC READ ${module.id} ${chunk.length} byte(s): ${hex(chunk)}`);
           const next = new Uint8Array(buffer.length + chunk.length);
           next.set(buffer); next.set(chunk, buffer.length); buffer = next;
-          for (let offset = 0; offset + 7 <= buffer.length; offset += 1) {
+          for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
             const length = (buffer[offset] & 0x3f) + 4;
             if (offset + length > buffer.length) continue;
             parsed = parseBmwFastDtcFrame(buffer.slice(offset, offset + length), module);
