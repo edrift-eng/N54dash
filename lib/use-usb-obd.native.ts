@@ -39,6 +39,7 @@ export function useUsbObd(): UsbObdController {
   const connectingRef = useRef(false);
   const pollingRef = useRef(false);
   const scanningRef = useRef(false);
+  const requestInFlightRef = useRef(false);
 
   const addDiagnostic = useCallback((message: string) => {
     const time = new Date().toISOString().slice(11, 23);
@@ -147,21 +148,26 @@ export function useUsbObd(): UsbObdController {
           await new Promise((resolve) => setTimeout(resolve, 100));
           continue;
         }
-        await pollN54Obd(read, write, (sample) => {
-          if (cancelled) return;
-          setLiveTelemetry((previous) => ({ ...(previous ?? {}), ...sample }));
-          setLastLiveSampleAt(Date.now());
-          addDiagnostic(`LIVE SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(1)}`).join(" ")}`);
-        }, addDiagnostic);
-        cycle += 1;
-        if (cycle % 4 === 0 && !cancelled) {
-          addDiagnostic("BMW DID probe cycle started; unsupported signals remain unavailable");
-          await pollBmwCustomDids(read, write, (sample) => {
+        requestInFlightRef.current = true;
+        try {
+          await pollN54Obd(read, write, (sample) => {
             if (cancelled) return;
             setLiveTelemetry((previous) => ({ ...(previous ?? {}), ...sample }));
             setLastLiveSampleAt(Date.now());
-            addDiagnostic(`BMW DID SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(2)}`).join(" ")}`);
+            addDiagnostic(`LIVE SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(1)}`).join(" ")}`);
           }, addDiagnostic);
+          cycle += 1;
+          if (cycle % 4 === 0 && !cancelled) {
+            addDiagnostic("BMW DID probe cycle started; unsupported signals remain unavailable");
+            await pollBmwCustomDids(read, write, (sample) => {
+              if (cancelled) return;
+              setLiveTelemetry((previous) => ({ ...(previous ?? {}), ...sample }));
+              setLastLiveSampleAt(Date.now());
+              addDiagnostic(`BMW DID SAMPLE ${Object.entries(sample).map(([key, value]) => `${key}=${Number(value).toFixed(2)}`).join(" ")}`);
+            }, addDiagnostic);
+          }
+        } finally {
+          requestInFlightRef.current = false;
         }
         await new Promise((resolve) => setTimeout(resolve, 250));
       }
@@ -199,7 +205,10 @@ export function useUsbObd(): UsbObdController {
     addDiagnostic(`DTC scan started: KWP service 18 02 FF FF; probing ${BMW_DTC_MODULES.map((module) => `${module.id}=0x${module.target.toString(16)}`).join(" ")}`);
     const results: BmwDtcScanResult[] = [];
     try {
-      await new Promise((resolve) => setTimeout(resolve, 350));
+      while (requestInFlightRef.current) await new Promise((resolve) => setTimeout(resolve, 50));
+      await transport.flush();
+      addDiagnostic("DTC serial queue flushed after live polling request");
+      await new Promise((resolve) => setTimeout(resolve, 100));
       for (const module of BMW_DTC_MODULES) {
         const request = createBmwDtcReadRequest(module.target);
         await transport.write(request);
