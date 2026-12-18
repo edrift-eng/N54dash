@@ -1,4 +1,5 @@
 import { decodeBmwFastTelegram, encodeBmwFastTelegram } from "./kdcan-telegram";
+import { findBmwFaultCatalogEntry, type BmwFaultSeverity } from "./bmw-fault-catalog";
 
 export type BmwDtc = {
   module: string;
@@ -6,6 +7,8 @@ export type BmwDtc = {
   status: number;
   description: string;
   resolution: string;
+  system?: string;
+  severity?: BmwFaultSeverity;
 };
 
 export type BmwDtcModule = {
@@ -55,9 +58,13 @@ export function createDmeDtcReadRequest(): Uint8Array {
   return createBmwDtcReadRequest(0x12);
 }
 
-/** BMW KWP2000 clear-all-faults request. Not exposed in the UI yet. */
+/** BMW KWP2000 clear-all-faults request. The positive response is 54 FF FF. */
+export function createBmwDtcClearRequest(target: number): Uint8Array {
+  return encodeBmwFastTelegram(Uint8Array.from([0x14, 0xff, 0xff]), 0xf1, target);
+}
+
 export function createDmeDtcClearRequest(): Uint8Array {
-  return encodeBmwFastTelegram(Uint8Array.from([0x14, 0xff, 0xff]), 0xf1, 0x12);
+  return createBmwDtcClearRequest(0x12);
 }
 
 /** BMW KWP2000 ECU identification request recommended before probing. */
@@ -69,8 +76,12 @@ function hex(value: number, width: number): string {
   return value.toString(16).padStart(width, "0").toUpperCase();
 }
 
+function catalogEntryFor(module: string, code: string) {
+  return findBmwFaultCatalogEntry(module, code);
+}
+
 function descriptionFor(module: string, code: string): string {
-  return `BMW ${module} fault ${code}; the module-specific text is not yet decoded in the app.`;
+  return catalogEntryFor(module, code)?.description ?? `BMW ${module} fault ${code}; the module-specific text is not yet decoded in the app.`;
 }
 
 function resolutionFor(module: string): string {
@@ -108,7 +119,16 @@ export function parseBmwDtcResponse(payload: Uint8Array, module: BmwDtcModule): 
     const status = payload[cursor + 2];
     if (raw === 0) continue;
     const code = `0x${hex(raw, 4)}`;
-    dtcs.push({ module: module.id, code, status, description: descriptionFor(module.id, code), resolution: resolutionFor(module.id) });
+    const catalogEntry = catalogEntryFor(module.id, code);
+    dtcs.push({
+      module: module.id,
+      code,
+      status,
+      description: descriptionFor(module.id, code),
+      resolution: catalogEntry?.resolution ?? resolutionFor(module.id),
+      system: catalogEntry?.system,
+      severity: catalogEntry?.severity,
+    });
   }
   return {
     module: module.id,

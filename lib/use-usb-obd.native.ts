@@ -6,7 +6,8 @@ import type { UsbDevice as AppUsbDevice, UsbObdController, UsbStatus } from "@/l
 import { pollN54Obd } from "@/lib/bmw-live-telemetry";
 import { pollBmwCustomDids } from "@/lib/bmw-custom-pids";
 import type { TelemetrySnapshot } from "@/lib/n54-data";
-import { BMW_DTC_MODULES, createBmwDtcReadRequest, parseBmwFastDtcFrame, type BmwDtcScanResult } from "@/lib/bmw-dtc";
+import { BMW_DTC_MODULES, createBmwDtcClearRequest, createBmwDtcReadRequest, parseBmwFastDtcFrame, type BmwDtcScanResult } from "@/lib/bmw-dtc";
+import { decodeBmwFastTelegram } from "@/lib/kdcan-telegram";
 
 function normalizeDevice(device: USBDevice): AppUsbDevice {
   return {
@@ -35,10 +36,12 @@ export function useUsbObd(): UsbObdController {
   const [lastLiveSampleAt, setLastLiveSampleAt] = useState<number | null>(null);
   const [dtcScans, setDtcScans] = useState<BmwDtcScanResult[]>([]);
   const [scanningDtcs, setScanningDtcs] = useState(false);
+  const [clearingDtcs, setClearingDtcs] = useState(false);
   const connectedRef = useRef(false);
   const connectingRef = useRef(false);
   const pollingRef = useRef(false);
   const scanningRef = useRef(false);
+  const clearingRef = useRef(false);
   const requestInFlightRef = useRef(false);
 
   const addDiagnostic = useCallback((message: string) => {
@@ -190,6 +193,7 @@ export function useUsbObd(): UsbObdController {
       setLastLiveSampleAt(null);
       setDtcScans([]);
       setScanningDtcs(false);
+      setClearingDtcs(false);
       setError(null);
       setStatus("idle");
     }
@@ -258,5 +262,68 @@ export function useUsbObd(): UsbObdController {
     }
   }, [addDiagnostic, scanningDtcs, status, transport]);
 
-  return { devices, status, error, validation, diagnostics, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, scanDtcs, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
+  const clearDtcs = useCallback(async (): Promise<boolean> => {
+    if (clearingRef.current || scanningRef.current || status !== "vehicle_validated" || !connectedRef.current) {
+      addDiagnostic("DTC clear refused: validated BMW session is not available or another DTC operation is active");
+      return false;
+    }
+    clearingRef.current = true;
+    setClearingDtcs(true);
+    scanningRef.current = true;
+    let allSucceeded = true;
+    addDiagnostic(`DTC clear started: KWP service 14 FF FF; clearing ${BMW_DTC_MODULES.length} configured modules`);
+    try {
+      while (requestInFlightRef.current) await new Promise((resolve) => setTimeout(resolve, 50));
+      await transport.flush();
+      addDiagnostic("DTC clear serial queue flushed after live polling request");
+      for (const module of BMW_DTC_MODULES) {
+        const request = createBmwDtcClearRequest(module.target);
+        await transport.write(request);
+        addDiagnostic(`DTC CLEAR WRITE ${module.id} target=0x${module.target.toString(16)} ${request.length} byte(s): ${hex(request)}`);
+        let buffer = new Uint8Array(0);
+        let acknowledged = false;
+        const deadline = Date.now() + 1800;
+        while (Date.now() < deadline && !acknowledged) {
+          const chunk = await transport.rawRead(Math.min(250, deadline - Date.now()));
+          if (!chunk.length) continue;
+          addDiagnostic(`DTC CLEAR READ ${module.id} ${chunk.length} byte(s): ${hex(chunk)}`);
+          const next = new Uint8Array(buffer.length + chunk.length);
+          next.set(buffer); next.set(chunk, buffer.length); buffer = next;
+          for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
+            const length = (buffer[offset] & 0x3f) + 4;
+            if (offset + length > buffer.length) continue;
+            try {
+              const payload = decodeBmwFastTelegram(buffer.slice(offset, offset + length));
+              if (payload[0] === 0x54 && payload[1] === 0xff && payload[2] === 0xff) {
+                acknowledged = true;
+                break;
+              }
+              if (payload[0] === 0x7f && payload[2] !== 0x78) {
+                addDiagnostic(`DTC CLEAR RESULT ${module.id} rejected (NRC 0x${payload[2].toString(16).padStart(2, "0").toUpperCase()})`);
+                break;
+              }
+            } catch {
+              // Ignore incomplete or echoed frames while searching this response buffer.
+            }
+          }
+        }
+        if (acknowledged) addDiagnostic(`DTC CLEAR RESULT ${module.id} acknowledged (54 FF FF)`);
+        else {
+          allSucceeded = false;
+          addDiagnostic(`DTC CLEAR RESULT ${module.id} did not acknowledge the clear request`);
+        }
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      return allSucceeded;
+    } catch (cause) {
+      addDiagnostic(`DTC CLEAR ERROR ${cause instanceof Error ? cause.message : "BMW module DTC clear failed"}`);
+      return false;
+    } finally {
+      scanningRef.current = false;
+      clearingRef.current = false;
+      setClearingDtcs(false);
+    }
+  }, [addDiagnostic, status, transport]);
+
+  return { devices, status, error, validation, diagnostics, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, clearingDtcs, scanDtcs, clearDtcs, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
 }

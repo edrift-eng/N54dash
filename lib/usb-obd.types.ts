@@ -14,6 +14,12 @@ export type UsbDevice = {
   hasPermission: boolean;
 };
 
+export type BmwDtcHistoryEntry = {
+  timestamp: string;
+  vin: string | null;
+  scans: Array<Omit<BmwDtcScanResult, "responsePayload">>;
+};
+
 export type UsbObdController = {
   devices: UsbDevice[];
   status: UsbStatus;
@@ -24,7 +30,9 @@ export type UsbObdController = {
   diagnostics: string[];
   dtcScans: BmwDtcScanResult[];
   scanningDtcs: boolean;
+  clearingDtcs: boolean;
   scanDtcs: () => Promise<BmwDtcScanResult[]>;
+  clearDtcs: () => Promise<boolean>;
   refresh: () => Promise<void>;
   connect: (deviceName?: string) => Promise<boolean>;
   disconnect: () => Promise<void>;

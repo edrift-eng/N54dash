@@ -3,6 +3,7 @@ import * as Clipboard from "expo-clipboard";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Modal,
+  Alert,
   Linking,
   Platform,
   Pressable,
@@ -17,7 +18,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { N54Gauge } from "@/components/n54-gauge";
 import { ScreenContainer } from "@/components/screen-container";
 import { useUsbObd } from "@/lib/use-usb-obd";
-import type { UsbDevice, UsbStatus } from "@/lib/usb-obd.types";
+import type { BmwDtcHistoryEntry, UsbDevice, UsbStatus } from "@/lib/usb-obd.types";
 import type { KdcanVehicleValidation } from "@/lib/kdcan-vehicle";
 import type { BmwDtcScanResult } from "@/lib/bmw-dtc";
 import {
@@ -123,6 +124,10 @@ function DashboardView({
   scanning,
   dtcScans,
   onScan,
+  onClear,
+  clearing,
+  onHistory,
+  historyCount,
   onFaultModule,
 }: {
   telemetry: TelemetrySnapshot;
@@ -140,6 +145,10 @@ function DashboardView({
   scanning: boolean;
   dtcScans: BmwDtcScanResult[];
   onScan: () => void;
+  onClear: () => void;
+  clearing: boolean;
+  onHistory: () => void;
+  historyCount: number;
   onFaultModule: (scan: BmwDtcScanResult) => void;
 }) {
   const hero = gauges.find((gauge) => gauge.id === "hero") ?? DEFAULT_GAUGES[0];
@@ -216,13 +225,14 @@ function DashboardView({
             <Text style={styles.sectionEyebrow}>BMW MODULES</Text>
             <Text style={styles.scanTitle}>{scanning ? "Reading BMW modules" : dtcScans.length ? "BMW scan complete" : "BMW fault scan"}</Text>
           </View>
-          <Pressable onPress={onScan} style={[styles.scanButton, scanning && styles.scanButtonDisabled]} disabled={scanning}>
+          <Pressable onPress={onScan} style={[styles.scanButton, (scanning || clearing) && styles.scanButtonDisabled]} disabled={scanning || clearing}>
             <Text style={styles.scanButtonText}>{scanning ? "SCANNING" : dtcScans.length ? "RESCAN" : "SCAN"}</Text>
           </Pressable>
         </View>
         <Text style={styles.scanBody}>{dtcScans.length ? `${dtcScans.filter((scan) => scan.supported).length} module(s) responded; ${dtcScans.reduce((count, scan) => count + scan.dtcs.length, 0)} fault(s) reported.` : "Reads DME, DSC, EGS, KOMBI, gear, FRM, EPS and ACSM over BMW FAST. Each result is shown only after a real response."}</Text>
         {dtcScans.map((scan) => <Text key={scan.module} style={styles.scanBody}>{scan.module}: {scan.message}{scan.dtcs.length ? ` · ${scan.dtcs.map((dtc) => `${dtc.code} (0x${dtc.status.toString(16).padStart(2, "0").toUpperCase()})`).join(", ")}` : ""}</Text>)}
         <View style={styles.moduleRow}>{MODULES.map((module) => { const result = dtcScans.find((scan) => scan.module === module); const hasFault = Boolean(result?.dtcs.length); return <Pressable key={module} disabled={!hasFault} onPress={() => result && onFaultModule(result)} style={styles.moduleChip}><View style={[styles.moduleDot, { backgroundColor: hasFault ? C.red : result?.supported ? C.lime : result ? C.red : C.muted }]} /><Text style={styles.moduleText}>{module}{hasFault ? " FAULT" : result ? result.supported ? " clear" : " no response" : " pending"}</Text></Pressable>; })}</View>
+        <View style={styles.scanActions}><Pressable onPress={onClear} disabled={scanning || clearing || !dtcScans.length} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{clearing ? "CLEARING" : "CLEAR FAULTS"}</Text></Pressable><Pressable onPress={onHistory} style={styles.outlineButton}><Text style={styles.outlineButtonText}>HISTORY {historyCount ? `(${historyCount})` : ""}</Text></Pressable></View>
       </View>
 
       <View style={styles.footerNote}><Text style={styles.footerNoteText}>Generic OBD-II + BMW-specific PID model</Text><Text style={styles.footerNoteText}>v0.1 prototype</Text></View>
@@ -251,7 +261,11 @@ function LogsView({ units, rows, logging, onToggleLogging, onExport }: { units: 
 
 function FaultDetailsModal({ scan, onClose }: { scan: BmwDtcScanResult | null; onClose: () => void }) {
   const searchUnknown = (code: string) => { const query = encodeURIComponent(`BMW ${scan?.module ?? "module"} fault code ${code} E88 N54`); void Linking.openURL(`https://www.google.com/search?q=${query}`); };
-  return <Modal transparent animationType="slide" visible={Boolean(scan)} onRequestClose={onClose}><View style={styles.modalBackdrop}><View style={styles.modalSheet}><View style={styles.modalHandle} /><View style={styles.modalHeader}><View><Text style={styles.sectionEyebrow}>BMW FAULT DETAILS</Text><Text style={styles.modalTitle}>{scan?.module}</Text></View><Pressable onPress={onClose}><Text style={styles.modalClose}>CLOSE</Text></Pressable></View><Text style={styles.scanBody}>{scan?.label} · target 0x{scan?.target.toString(16).padStart(2, "0").toUpperCase()}</Text>{scan?.dtcs.map((dtc) => <View key={`${dtc.module}-${dtc.code}`} style={styles.faultDetailCard}><Pressable onPress={() => searchUnknown(dtc.code)}><Text style={styles.faultCodeLink}>{dtc.code} · STATUS 0x{dtc.status.toString(16).padStart(2, "0").toUpperCase()} · SEARCH GOOGLE</Text></Pressable><Text style={styles.faultDetailText}>{dtc.description}</Text><Text style={styles.modalLabel}>POSSIBLE RESOLUTION</Text><Text style={styles.faultDetailText}>{dtc.resolution}</Text></View>)}<Text style={styles.setupDisclaimer}>The code description is conservative because BMW codes can be module/software-specific. Tap the code to search Google, or confirm it with ISTA/freeze-frame data before replacing parts or clearing safety faults.</Text><Pressable onPress={onClose} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DONE</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable></View></View></Modal>;
+  return <Modal transparent animationType="slide" visible={Boolean(scan)} onRequestClose={onClose}><View style={styles.modalBackdrop}><View style={styles.modalSheet}><View style={styles.modalHandle} /><View style={styles.modalHeader}><View><Text style={styles.sectionEyebrow}>BMW FAULT DETAILS</Text><Text style={styles.modalTitle}>{scan?.module}</Text></View><Pressable onPress={onClose}><Text style={styles.modalClose}>CLOSE</Text></Pressable></View><Text style={styles.scanBody}>{scan?.label} · target 0x{scan?.target.toString(16).padStart(2, "0").toUpperCase()}</Text>{scan?.dtcs.map((dtc) => <View key={`${dtc.module}-${dtc.code}`} style={styles.faultDetailCard}><Pressable onPress={() => searchUnknown(dtc.code)}><Text style={styles.faultCodeLink}>{dtc.code} · STATUS 0x{dtc.status.toString(16).padStart(2, "0").toUpperCase()} · SEARCH GOOGLE</Text></Pressable>{dtc.system || dtc.severity ? <Text style={styles.historyMeta}>{dtc.system ?? "BMW module fault"}{dtc.severity ? ` · ${dtc.severity.toUpperCase()} PRIORITY` : ""}</Text> : null}<Text style={styles.faultDetailText}>{dtc.description}</Text><Text style={styles.modalLabel}>POSSIBLE RESOLUTION</Text><Text style={styles.faultDetailText}>{dtc.resolution}</Text></View>)}<Text style={styles.setupDisclaimer}>Catalog descriptions and severity are curated guidance, not official BMW ISTA text or guaranteed repairs. Confirm with freeze-frame data and a BMW-capable tool before replacing parts or clearing safety faults.</Text><Pressable onPress={onClose} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DONE</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable></View></View></Modal>;
+}
+
+function FaultHistoryModal({ history, visible, onClose }: { history: BmwDtcHistoryEntry[]; visible: boolean; onClose: () => void }) {
+  return <Modal transparent animationType="slide" visible={visible} onRequestClose={onClose}><View style={styles.modalBackdrop}><View style={styles.modalSheet}><View style={styles.modalHandle} /><View style={styles.modalHeader}><View><Text style={styles.sectionEyebrow}>BMW FAULT HISTORY</Text><Text style={styles.modalTitle}>Previous scans</Text></View><Pressable onPress={onClose}><Text style={styles.modalClose}>CLOSE</Text></Pressable></View><ScrollView style={styles.historyScroll}>{history.length ? history.map((entry) => <View key={entry.timestamp} style={styles.historyCard}><Text style={styles.historyDate}>{new Date(entry.timestamp).toLocaleString()}</Text><Text style={styles.historyMeta}>{entry.scans.filter((scan) => scan.supported).length} module responses · {entry.scans.reduce((count, scan) => count + scan.dtcs.length, 0)} fault(s)</Text>{entry.scans.filter((scan) => scan.dtcs.length).map((scan) => <Text key={`${entry.timestamp}-${scan.module}`} style={styles.historyFault}>{scan.module}: {scan.dtcs.map((dtc) => dtc.code).join(", ")}</Text>)}{entry.scans.every((scan) => !scan.dtcs.length) ? <Text style={styles.historyClear}>No stored faults in this scan</Text> : null}</View>) : <Text style={styles.setupDisclaimer}>No historical scans have been saved yet. Run a BMW module scan while connected to create a local record.</Text>}</ScrollView><Pressable onPress={onClose} style={styles.primaryButton}><Text style={styles.primaryButtonText}>DONE</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable></View></View></Modal>;
 }
 
 function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, usbStatus, usbDevices, usbError, validation, diagnostics, clearDiagnostics, onRefreshUsb, onUsbConnect, scanning, dtcScans, onScan }: { adapter: AdapterType; setAdapter: (adapter: AdapterType) => void; connected: boolean; onConnect: () => void; onDisconnect: () => void; usbStatus: UsbStatus; usbDevices: UsbDevice[]; usbError: string | null; validation: KdcanVehicleValidation | null; diagnostics: string[]; clearDiagnostics: () => void; onRefreshUsb: () => void; onUsbConnect: (deviceName?: string) => void; scanning: boolean; dtcScans: BmwDtcScanResult[]; onScan: () => void }) {
@@ -280,7 +294,7 @@ function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, us
       {adapter === "Wired" ? <View style={styles.diagnosticsPanel}><View style={styles.protocolTop}><View><Text style={styles.sectionEyebrow}>TROUBLESHOOTING</Text><Text style={styles.scanTitle}>USB diagnostics</Text></View><Text style={styles.usbDeviceMeta}>{diagnostics.length} events</Text></View><Text style={styles.diagnosticsHint}>Copy this report after a failed attempt and paste it into the support chat.</Text><View style={styles.diagnosticsBox}><Text selectable style={styles.diagnosticsText}>{diagnostics.length ? diagnostics.slice(-40).join("\n") : "No USB events yet. Tap Refresh, then connect the cable."}</Text></View><View style={styles.diagnosticsActions}><Pressable onPress={copyDiagnostics} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{copied ? "COPIED" : "COPY DIAGNOSTICS"}</Text></Pressable><Pressable onPress={clearDiagnostics} style={styles.clearDiagnosticsButton}><Text style={styles.clearDiagnosticsText}>CLEAR</Text></Pressable></View></View> : null}
       <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="amber">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II model</Text><Text style={styles.protocolState}>MODEL READY</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW module fault read</Text><Text style={[styles.protocolState, { color: dtcScans.length ? C.lime : C.amber }]}>{dtcScans.length ? "TESTED" : "READY"}</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Targets</Text><Text style={styles.protocolState}>8 MODULES</Text></View></View>
       <View style={styles.setupScan}><View><Text style={styles.sectionEyebrow}>VALIDATED BMW SESSION</Text><Text style={styles.scanTitle}>Read all BMW module faults</Text><Text style={styles.scanBody}>{dtcScans.length ? dtcScans.map((scan) => `${scan.module}: ${scan.message}`).join(" · ") : "No scan has been run."}</Text></View><Pressable onPress={onScan} disabled={scanning || usbStatus !== "vehicle_validated"} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{scanning ? "SCANNING" : "SCAN MODULES"}</Text></Pressable></View>
-      <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The scanner sends BMW KWP service 18 02 FF FF sequentially to each configured E8x/E9x target. A no-response result is not treated as no faults. Clearing codes is not enabled yet." : connected ? "USB transport is open, but no validated ECU response has been received. Connect with ignition on before scanning." : "No fault scan is available until an Android native USB transport and BMW ECU session are connected."}</Text>
+      <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The scanner sends BMW KWP service 18 02 FF FF sequentially to each configured E8x/E9x target. Clear faults is available from the dashboard after a scan and requires confirmation." : connected ? "USB transport is open, but no validated ECU response has been received. Connect with ignition on before scanning." : "No fault scan is available until an Android native USB transport and BMW ECU session are connected."}</Text>
     </ScrollView>
   );
 }
@@ -306,9 +320,11 @@ export default function HomeScreen() {
   const [logging, setLogging] = useState(false);
   const [selectedGauge, setSelectedGauge] = useState<string | null>(null);
   const [selectedFaultModule, setSelectedFaultModule] = useState<BmwDtcScanResult | null>(null);
+  const [faultHistory, setFaultHistory] = useState<BmwDtcHistoryEntry[]>([]);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [rows, setRows] = useState<LogRow[]>([]);
   const usb = useUsbObd();
-  const { devices: usbDevices, status: usbStatus, error: usbError, validation, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, scanDtcs, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
+  const { devices: usbDevices, status: usbStatus, error: usbError, validation, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, clearingDtcs, scanDtcs, clearDtcs, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
   const connected = usbStatus === "transport_connected" || usbStatus === "validating" || usbStatus === "vehicle_validated" || usbStatus === "validation_failed";
   const usbDiscoveryAttempted = useRef(false);
   const live = usbStatus === "vehicle_validated" && lastLiveSampleAt !== null;
@@ -351,9 +367,34 @@ export default function HomeScreen() {
     return () => clearInterval(timer);
   }, [live, logging, telemetry]);
 
+  useEffect(() => {
+    AsyncStorage.getItem("n54dash.faultHistory").then((stored) => {
+      if (!stored) return;
+      try { setFaultHistory(JSON.parse(stored)); } catch { /* ignore corrupt historical data */ }
+    }).catch(() => undefined);
+  }, []);
+
   const setUnits = (next: UnitSystem) => setUnitsState(next);
   const setPreset = (next: string) => { setPresetState(next); setGauges(PRESETS[next].gauges); AsyncStorage.setItem("n54dash.preset", next).catch(() => undefined); };
-  const runScan = () => { if (scanningDtcs || usbStatus !== "vehicle_validated") return; void scanDtcs(); };
+  const runScan = () => {
+    if (scanningDtcs || clearingDtcs || usbStatus !== "vehicle_validated") return;
+    void scanDtcs().then((scans) => {
+      if (!scans.length) return;
+      const snapshot: BmwDtcHistoryEntry = { timestamp: new Date().toISOString(), vin: validation?.vin ?? null, scans: scans.map(({ responsePayload: _responsePayload, ...scan }) => scan) };
+      setFaultHistory((previous) => {
+        const next = [snapshot, ...previous].slice(0, 50);
+        void AsyncStorage.setItem("n54dash.faultHistory", JSON.stringify(next));
+        return next;
+      });
+    });
+  };
+  const confirmClear = () => {
+    if (scanningDtcs || clearingDtcs || usbStatus !== "vehicle_validated") return;
+    Alert.alert("Clear BMW faults?", "This sends the BMW clear-all request to every configured module. Safety-related faults may return immediately if the underlying problem remains.", [
+      { text: "CANCEL", style: "cancel" },
+      { text: "CLEAR FAULTS", style: "destructive", onPress: () => { void clearDtcs(); } },
+    ]);
+  };
   const exportLog = async () => {
     const csv = toCsv(rows, units);
     if (Platform.OS === "web" && typeof window !== "undefined") {
@@ -374,7 +415,7 @@ export default function HomeScreen() {
     ? <LogsView units={units} rows={rows} logging={logging} onToggleLogging={() => setLogging((previous) => !previous)} onExport={exportLog} />
     : screen === "setup"
       ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} diagnostics={usb.diagnostics} clearDiagnostics={usb.clearDiagnostics} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} />
-      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} onFaultModule={setSelectedFaultModule} />;
+      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} onClear={confirmClear} clearing={clearingDtcs} onHistory={() => setHistoryOpen(true)} historyCount={faultHistory.length} onFaultModule={setSelectedFaultModule} />;
 
   return (
     <ScreenContainer edges={["top", "left", "right"]} containerClassName="bg-[#0E1110]" safeAreaClassName="bg-[#0E1110]">
@@ -383,6 +424,7 @@ export default function HomeScreen() {
         <BottomNav screen={screen} onChange={setScreen} />
         <GaugeConfigModal selectedGauge={selectedGauge} gauges={gauges} setGauges={setGauges} onClose={() => setSelectedGauge(null)} />
         <FaultDetailsModal scan={selectedFaultModule} onClose={() => setSelectedFaultModule(null)} />
+        <FaultHistoryModal history={faultHistory} visible={historyOpen} onClose={() => setHistoryOpen(false)} />
         <View style={{ height: Math.max(insets.bottom, 8) }} />
       </View>
     </ScreenContainer>
@@ -444,6 +486,7 @@ const styles = StyleSheet.create({
   quickUnit: { color: C.muted, fontSize: 9, marginTop: 1 },
   scanPanel: { backgroundColor: C.panel, borderColor: C.border, borderWidth: 1, borderRadius: 16, padding: 14, gap: 10 },
   scanPanelTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
+  scanActions: { flexDirection: "row", gap: 8 },
   scanTitle: { color: C.text, fontSize: 15, fontWeight: "900", marginTop: 3 },
   scanBody: { color: C.muted, fontSize: 11, lineHeight: 16 },
   scanButton: { backgroundColor: C.lime, borderRadius: 9, paddingHorizontal: 11, paddingVertical: 9 },
@@ -548,4 +591,10 @@ const styles = StyleSheet.create({
   faultDetailCard: { backgroundColor: C.panelRaised, borderColor: C.border, borderWidth: 1, borderRadius: 10, padding: 11, gap: 7 },
   faultCodeLink: { color: C.blue, fontSize: 11, fontWeight: "900", textDecorationLine: "underline" },
   faultDetailText: { color: C.text, fontSize: 11, lineHeight: 16 },
+  historyScroll: { maxHeight: 420 },
+  historyCard: { backgroundColor: C.panelRaised, borderColor: C.border, borderWidth: 1, borderRadius: 10, padding: 11, gap: 5, marginBottom: 8 },
+  historyDate: { color: C.text, fontSize: 12, fontWeight: "900" },
+  historyMeta: { color: C.muted, fontSize: 10 },
+  historyFault: { color: C.red, fontSize: 11, fontWeight: "800" },
+  historyClear: { color: C.lime, fontSize: 11 },
 });
