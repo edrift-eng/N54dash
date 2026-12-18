@@ -6,7 +6,7 @@ import type { UsbDevice as AppUsbDevice, UsbObdController, UsbStatus } from "@/l
 import { pollN54Obd } from "@/lib/bmw-live-telemetry";
 import { pollBmwCustomDids } from "@/lib/bmw-custom-pids";
 import type { TelemetrySnapshot } from "@/lib/n54-data";
-import { createDmeDtcReadRequest, parseBmwFastDtcFrame, type BmwDtcScanResult } from "@/lib/bmw-dtc";
+import { BMW_DTC_MODULES, createBmwDtcReadRequest, parseBmwFastDtcFrame, type BmwDtcScanResult } from "@/lib/bmw-dtc";
 
 function normalizeDevice(device: USBDevice): AppUsbDevice {
   return {
@@ -33,7 +33,7 @@ export function useUsbObd(): UsbObdController {
   const [diagnostics, setDiagnostics] = useState<string[]>([]);
   const [liveTelemetry, setLiveTelemetry] = useState<Partial<TelemetrySnapshot> | null>(null);
   const [lastLiveSampleAt, setLastLiveSampleAt] = useState<number | null>(null);
-  const [dtcScan, setDtcScan] = useState<BmwDtcScanResult | null>(null);
+  const [dtcScans, setDtcScans] = useState<BmwDtcScanResult[]>([]);
   const [scanningDtcs, setScanningDtcs] = useState(false);
   const connectedRef = useRef(false);
   const connectingRef = useRef(false);
@@ -182,57 +182,60 @@ export function useUsbObd(): UsbObdController {
       setValidation(null);
       setLiveTelemetry(null);
       setLastLiveSampleAt(null);
-      setDtcScan(null);
+      setDtcScans([]);
       setScanningDtcs(false);
       setError(null);
       setStatus("idle");
     }
   }, [addDiagnostic, transport]);
 
-  const scanDtcs = useCallback(async (): Promise<BmwDtcScanResult | null> => {
+  const scanDtcs = useCallback(async (): Promise<BmwDtcScanResult[]> => {
     if (scanningDtcs || status !== "vehicle_validated" || !connectedRef.current) {
       addDiagnostic("DTC scan refused: validated DME session is not available");
-      return null;
+      return [];
     }
     setScanningDtcs(true);
     scanningRef.current = true;
-    addDiagnostic("DTC scan started: DME service 19 02 FF");
-    const request = createDmeDtcReadRequest();
+    addDiagnostic(`DTC scan started: probing ${BMW_DTC_MODULES.map((module) => `${module.id}=0x${module.target.toString(16)}`).join(" ")}`);
+    const results: BmwDtcScanResult[] = [];
     try {
-      // The polling loop observes scanningDtcs through the ref below and will
-      // finish its current request before this exchange begins.
       await new Promise((resolve) => setTimeout(resolve, 350));
-      await transport.write(request);
-      addDiagnostic(`DTC WRITE ${request.length} byte(s): ${hex(request)}`);
-      let buffer = new Uint8Array(0);
-      const deadline = Date.now() + 4000;
-      while (Date.now() < deadline) {
-        const chunk = await transport.rawRead(Math.min(250, deadline - Date.now()));
-        if (!chunk.length) continue;
-        addDiagnostic(`DTC READ ${chunk.length} byte(s): ${hex(chunk)}`);
-        const next = new Uint8Array(buffer.length + chunk.length);
-        next.set(buffer); next.set(chunk, buffer.length); buffer = next;
-        for (let offset = 0; offset + 7 <= buffer.length; offset += 1) {
-          const length = (buffer[offset] & 0x3f) + 4;
-          if (offset + length > buffer.length) continue;
-          const parsed = parseBmwFastDtcFrame(buffer.slice(offset, offset + length));
-          if (!parsed) continue;
-          setDtcScan(parsed);
-          addDiagnostic(`DTC RESULT ${parsed.message}`);
-          return parsed;
+      for (const module of BMW_DTC_MODULES) {
+        const request = createBmwDtcReadRequest(module.target);
+        await transport.write(request);
+        addDiagnostic(`DTC WRITE ${module.id} target=0x${module.target.toString(16)} ${request.length} byte(s): ${hex(request)}`);
+        let buffer = new Uint8Array(0);
+        const deadline = Date.now() + 1800;
+        let parsed: BmwDtcScanResult | null = null;
+        while (Date.now() < deadline && !parsed) {
+          const chunk = await transport.rawRead(Math.min(250, deadline - Date.now()));
+          if (!chunk.length) continue;
+          addDiagnostic(`DTC READ ${module.id} ${chunk.length} byte(s): ${hex(chunk)}`);
+          const next = new Uint8Array(buffer.length + chunk.length);
+          next.set(buffer); next.set(chunk, buffer.length); buffer = next;
+          for (let offset = 0; offset + 7 <= buffer.length; offset += 1) {
+            const length = (buffer[offset] & 0x3f) + 4;
+            if (offset + length > buffer.length) continue;
+            parsed = parseBmwFastDtcFrame(buffer.slice(offset, offset + length), module);
+            if (parsed) break;
+          }
         }
+        const result = parsed ?? { module: module.id, target: module.target, supported: false, dtcs: [], message: `${module.id} did not respond` };
+        results.push(result);
+        addDiagnostic(`DTC RESULT ${result.message}`);
+        await new Promise((resolve) => setTimeout(resolve, 100));
       }
-      throw new Error("DME DTC response timed out");
+      setDtcScans(results);
+      return results;
     } catch (cause) {
-      const result: BmwDtcScanResult = { module: "DME", supported: false, dtcs: [], message: cause instanceof Error ? cause.message : "DME DTC scan failed" };
-      setDtcScan(result);
-      addDiagnostic(`DTC ERROR ${result.message}`);
-      return result;
+      addDiagnostic(`DTC ERROR ${cause instanceof Error ? cause.message : "BMW module DTC scan failed"}`);
+      setDtcScans(results);
+      return results;
     } finally {
       scanningRef.current = false;
       setScanningDtcs(false);
     }
   }, [addDiagnostic, scanningDtcs, status, transport]);
 
-  return { devices, status, error, validation, diagnostics, liveTelemetry, lastLiveSampleAt, dtcScan, scanningDtcs, scanDtcs, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
+  return { devices, status, error, validation, diagnostics, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, scanDtcs, refresh, connect, disconnect, clearDiagnostics: () => setDiagnostics([]) };
 }

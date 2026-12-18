@@ -22,9 +22,9 @@ export type UsbObdController = {
   liveTelemetry: Partial<TelemetrySnapshot> | null;
   lastLiveSampleAt: number | null;
   diagnostics: string[];
-  dtcScan: BmwDtcScanResult | null;
+  dtcScans: BmwDtcScanResult[];
   scanningDtcs: boolean;
-  scanDtcs: () => Promise<BmwDtcScanResult | null>;
+  scanDtcs: () => Promise<BmwDtcScanResult[]>;
   refresh: () => Promise<void>;
   connect: (deviceName?: string) => Promise<boolean>;
   disconnect: () => Promise<void>;

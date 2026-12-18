@@ -120,7 +120,7 @@ function DashboardView({
   logging,
   onOpenLogs,
   scanning,
-  dtcScan,
+  dtcScans,
   onScan,
 }: {
   telemetry: TelemetrySnapshot;
@@ -136,7 +136,7 @@ function DashboardView({
   logging: boolean;
   onOpenLogs: () => void;
   scanning: boolean;
-  dtcScan: BmwDtcScanResult | null;
+  dtcScans: BmwDtcScanResult[];
   onScan: () => void;
 }) {
   const hero = gauges.find((gauge) => gauge.id === "hero") ?? DEFAULT_GAUGES[0];
@@ -211,15 +211,15 @@ function DashboardView({
         <View style={styles.scanPanelTop}>
           <View>
             <Text style={styles.sectionEyebrow}>BMW MODULES</Text>
-            <Text style={styles.scanTitle}>{scanning ? "Reading DME faults" : dtcScan ? "DME scan complete" : "BMW fault scan"}</Text>
+            <Text style={styles.scanTitle}>{scanning ? "Reading BMW modules" : dtcScans.length ? "BMW scan complete" : "BMW fault scan"}</Text>
           </View>
           <Pressable onPress={onScan} style={[styles.scanButton, scanning && styles.scanButtonDisabled]} disabled={scanning}>
-            <Text style={styles.scanButtonText}>{scanning ? "SCANNING" : dtcScan ? "RESCAN" : "SCAN"}</Text>
+            <Text style={styles.scanButtonText}>{scanning ? "SCANNING" : dtcScans.length ? "RESCAN" : "SCAN"}</Text>
           </Pressable>
         </View>
-        <Text style={styles.scanBody}>{dtcScan?.message ?? "Reads DME stored diagnostic trouble codes over the validated BMW FAST session. Other BMW modules require separate ECU addressing and are not reported as scanned yet."}</Text>
-        {dtcScan?.dtcs.map((dtc) => <Text key={`${dtc.module}-${dtc.code}`} style={styles.scanBody}>{dtc.module} {dtc.code} · status 0x{dtc.status.toString(16).padStart(2, "0").toUpperCase()}</Text>)}
-        <View style={styles.moduleRow}>{MODULES.map((module) => <View key={module} style={styles.moduleChip}><View style={[styles.moduleDot, { backgroundColor: module === "DME" && dtcScan ? C.lime : C.muted }]} /><Text style={styles.moduleText}>{module}{module !== "DME" ? " pending" : ""}</Text></View>)}</View>
+        <Text style={styles.scanBody}>{dtcScans.length ? `${dtcScans.filter((scan) => scan.supported).length} module(s) responded; ${dtcScans.reduce((count, scan) => count + scan.dtcs.length, 0)} fault(s) reported.` : "Reads DME, DSC, EGS, KOMBI, gear, FRM, EPS and ACSM over BMW FAST. Each result is shown only after a real response."}</Text>
+        {dtcScans.map((scan) => <Text key={scan.module} style={styles.scanBody}>{scan.module}: {scan.message}{scan.dtcs.length ? ` · ${scan.dtcs.map((dtc) => `${dtc.code} (0x${dtc.status.toString(16).padStart(2, "0").toUpperCase()})`).join(", ")}` : ""}</Text>)}
+        <View style={styles.moduleRow}>{MODULES.map((module) => { const result = dtcScans.find((scan) => scan.module === module); return <View key={module} style={styles.moduleChip}><View style={[styles.moduleDot, { backgroundColor: result?.supported ? C.lime : result ? C.red : C.muted }]} /><Text style={styles.moduleText}>{module}{result ? result.supported ? " checked" : " no response" : " pending"}</Text></View>; })}</View>
       </View>
 
       <View style={styles.footerNote}><Text style={styles.footerNoteText}>Generic OBD-II + BMW-specific PID model</Text><Text style={styles.footerNoteText}>v0.1 prototype</Text></View>
@@ -246,7 +246,7 @@ function LogsView({ units, rows, logging, onToggleLogging, onExport }: { units: 
   );
 }
 
-function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, usbStatus, usbDevices, usbError, validation, diagnostics, clearDiagnostics, onRefreshUsb, onUsbConnect, scanning, dtcScan, onScan }: { adapter: AdapterType; setAdapter: (adapter: AdapterType) => void; connected: boolean; onConnect: () => void; onDisconnect: () => void; usbStatus: UsbStatus; usbDevices: UsbDevice[]; usbError: string | null; validation: KdcanVehicleValidation | null; diagnostics: string[]; clearDiagnostics: () => void; onRefreshUsb: () => void; onUsbConnect: (deviceName?: string) => void; scanning: boolean; dtcScan: BmwDtcScanResult | null; onScan: () => void }) {
+function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, usbStatus, usbDevices, usbError, validation, diagnostics, clearDiagnostics, onRefreshUsb, onUsbConnect, scanning, dtcScans, onScan }: { adapter: AdapterType; setAdapter: (adapter: AdapterType) => void; connected: boolean; onConnect: () => void; onDisconnect: () => void; usbStatus: UsbStatus; usbDevices: UsbDevice[]; usbError: string | null; validation: KdcanVehicleValidation | null; diagnostics: string[]; clearDiagnostics: () => void; onRefreshUsb: () => void; onUsbConnect: (deviceName?: string) => void; scanning: boolean; dtcScans: BmwDtcScanResult[]; onScan: () => void }) {
   const [copied, setCopied] = useState(false);
   const copyDiagnostics = async () => {
     const report = ["N54 Dash USB diagnostics", `status=${usbStatus}`, `error=${usbError ?? "none"}`, ...diagnostics].join("\n");
@@ -270,9 +270,9 @@ function SetupView({ adapter, setAdapter, connected, onConnect, onDisconnect, us
       </View> : null}
       <Pressable onPress={adapter === "Wired" ? (connected ? onDisconnect : () => onUsbConnect()) : onConnect} style={styles.primaryButton}><Text style={styles.primaryButtonText}>{connected ? "DISCONNECT USB TRANSPORT" : adapter === "Wired" ? "CONNECT K+DCAN USB" : `PAIR ${adapter.toUpperCase()} ADAPTER`}</Text><Text style={styles.primaryButtonArrow}>›</Text></Pressable>
       {adapter === "Wired" ? <View style={styles.diagnosticsPanel}><View style={styles.protocolTop}><View><Text style={styles.sectionEyebrow}>TROUBLESHOOTING</Text><Text style={styles.scanTitle}>USB diagnostics</Text></View><Text style={styles.usbDeviceMeta}>{diagnostics.length} events</Text></View><Text style={styles.diagnosticsHint}>Copy this report after a failed attempt and paste it into the support chat.</Text><View style={styles.diagnosticsBox}><Text selectable style={styles.diagnosticsText}>{diagnostics.length ? diagnostics.slice(-40).join("\n") : "No USB events yet. Tap Refresh, then connect the cable."}</Text></View><View style={styles.diagnosticsActions}><Pressable onPress={copyDiagnostics} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{copied ? "COPIED" : "COPY DIAGNOSTICS"}</Text></Pressable><Pressable onPress={clearDiagnostics} style={styles.clearDiagnosticsButton}><Text style={styles.clearDiagnosticsText}>CLEAR</Text></Pressable></View></View> : null}
-      <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="amber">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II model</Text><Text style={styles.protocolState}>MODEL READY</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>DME fault read</Text><Text style={[styles.protocolState, { color: dtcScan?.supported ? C.lime : C.amber }]}>{dtcScan ? (dtcScan.supported ? "TESTED" : "FAILED") : "READY"}</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>DSC / EGS / FRM / EPS / ACSM</Text><Text style={styles.protocolState}>PENDING</Text></View></View>
-      <View style={styles.setupScan}><View><Text style={styles.sectionEyebrow}>VALIDATED DME SESSION</Text><Text style={styles.scanTitle}>Read DME fault codes</Text><Text style={styles.scanBody}>{dtcScan?.message ?? "No scan has been run."}</Text></View><Pressable onPress={onScan} disabled={scanning || usbStatus !== "vehicle_validated"} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{scanning ? "SCANNING" : "SCAN DME"}</Text></Pressable></View>
-      <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The DME scan sends service 19 02 FF and displays only the ECU response. Clearing codes and all-module scanning are separate operations and are not enabled yet." : connected ? "USB transport is open, but no validated ECU response has been received. Connect with ignition on before scanning." : "No fault scan is available until an Android native USB transport and BMW ECU session are connected."}</Text>
+      <View style={styles.protocolPanel}><View style={styles.protocolTop}><Text style={styles.sectionEyebrow}>PROTOCOLS</Text><Pill tone="amber">N54 FIRST</Pill></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Generic OBD-II model</Text><Text style={styles.protocolState}>MODEL READY</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>BMW module fault read</Text><Text style={[styles.protocolState, { color: dtcScans.length ? C.lime : C.amber }]}>{dtcScans.length ? "TESTED" : "READY"}</Text></View><View style={styles.protocolLine}><Text style={styles.protocolName}>Targets</Text><Text style={styles.protocolState}>8 MODULES</Text></View></View>
+      <View style={styles.setupScan}><View><Text style={styles.sectionEyebrow}>VALIDATED BMW SESSION</Text><Text style={styles.scanTitle}>Read all BMW module faults</Text><Text style={styles.scanBody}>{dtcScans.length ? dtcScans.map((scan) => `${scan.module}: ${scan.message}`).join(" · ") : "No scan has been run."}</Text></View><Pressable onPress={onScan} disabled={scanning || usbStatus !== "vehicle_validated"} style={styles.outlineButton}><Text style={styles.outlineButtonText}>{scanning ? "SCANNING" : "SCAN MODULES"}</Text></Pressable></View>
+      <Text style={styles.setupDisclaimer}>{usbStatus === "vehicle_validated" ? "The scanner sends service 19 02 FF sequentially to each configured BMW target. A no-response result is not treated as no faults. Clearing codes is not enabled yet." : connected ? "USB transport is open, but no validated ECU response has been received. Connect with ignition on before scanning." : "No fault scan is available until an Android native USB transport and BMW ECU session are connected."}</Text>
     </ScrollView>
   );
 }
@@ -299,7 +299,7 @@ export default function HomeScreen() {
   const [selectedGauge, setSelectedGauge] = useState<string | null>(null);
   const [rows, setRows] = useState<LogRow[]>([]);
   const usb = useUsbObd();
-  const { devices: usbDevices, status: usbStatus, error: usbError, validation, liveTelemetry, lastLiveSampleAt, dtcScan, scanningDtcs, scanDtcs, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
+  const { devices: usbDevices, status: usbStatus, error: usbError, validation, liveTelemetry, lastLiveSampleAt, dtcScans, scanningDtcs, scanDtcs, refresh: refreshUsb, connect: connectUsb, disconnect: disconnectUsb } = usb;
   const connected = usbStatus === "transport_connected" || usbStatus === "validating" || usbStatus === "vehicle_validated" || usbStatus === "validation_failed";
   const usbDiscoveryAttempted = useRef(false);
   const live = usbStatus === "vehicle_validated" && lastLiveSampleAt !== null;
@@ -364,8 +364,8 @@ export default function HomeScreen() {
   const body = screen === "logs"
     ? <LogsView units={units} rows={rows} logging={logging} onToggleLogging={() => setLogging((previous) => !previous)} onExport={exportLog} />
     : screen === "setup"
-      ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} diagnostics={usb.diagnostics} clearDiagnostics={usb.clearDiagnostics} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanning={scanningDtcs} dtcScan={dtcScan} onScan={runScan} />
-      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanningDtcs} dtcScan={dtcScan} onScan={runScan} />;
+      ? <SetupView adapter={adapter} setAdapter={setAdapter} connected={connected} onConnect={() => undefined} onDisconnect={disconnectUsb} usbStatus={usbStatus} usbDevices={usbDevices} usbError={usbError} validation={validation} diagnostics={usb.diagnostics} clearDiagnostics={usb.clearDiagnostics} onRefreshUsb={refreshUsb} onUsbConnect={(deviceName) => { void connectUsb(deviceName); }} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} />
+      : <DashboardView telemetry={telemetry} units={units} setUnits={setUnits} gauges={gauges} setSelectedGauge={setSelectedGauge} preset={preset} setPreset={setPreset} connected={connected} live={live} onConnect={() => setScreen("setup")} logging={logging} onOpenLogs={() => setScreen("logs")} scanning={scanningDtcs} dtcScans={dtcScans} onScan={runScan} />;
 
   return (
     <ScreenContainer edges={["top", "left", "right"]} containerClassName="bg-[#0E1110]" safeAreaClassName="bg-[#0E1110]">

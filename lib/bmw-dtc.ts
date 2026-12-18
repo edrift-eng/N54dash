@@ -7,17 +7,46 @@ export type BmwDtc = {
   description: string;
 };
 
+export type BmwDtcModule = {
+  id: string;
+  label: string;
+  target: number;
+  addressConfidence: "confirmed" | "candidate";
+};
+
 export type BmwDtcScanResult = {
   module: string;
+  target: number;
   supported: boolean;
   responsePayload?: Uint8Array;
   dtcs: BmwDtc[];
   message: string;
 };
 
-/** UDS/KWP report-DTC-by-status-mask request. The DME target is 0x12. */
+/**
+ * BMW FAST target addresses used by the E-series diagnostic path. The first
+ * five are present in the supplied BMW specifications/reference jobs. FRM,
+ * EPS and ACSM are candidate addresses and remain explicitly labelled until
+ * the vehicle answers them.
+ */
+export const BMW_DTC_MODULES: BmwDtcModule[] = [
+  { id: "DME", label: "Engine controller", target: 0x12, addressConfidence: "confirmed" },
+  { id: "DSC", label: "Dynamic stability control", target: 0x29, addressConfidence: "confirmed" },
+  { id: "EGS", label: "Transmission controller", target: 0x18, addressConfidence: "confirmed" },
+  { id: "KOMBI", label: "Instrument cluster", target: 0x60, addressConfidence: "confirmed" },
+  { id: "GEAR", label: "Gear selector/module", target: 0x63, addressConfidence: "confirmed" },
+  { id: "FRM", label: "Footwell module", target: 0x72, addressConfidence: "candidate" },
+  { id: "EPS", label: "Electric power steering", target: 0x30, addressConfidence: "candidate" },
+  { id: "ACSM", label: "Crash safety module", target: 0x56, addressConfidence: "candidate" },
+];
+
+/** UDS/KWP report-DTC-by-status-mask request. */
+export function createBmwDtcReadRequest(target: number): Uint8Array {
+  return encodeBmwFastTelegram(Uint8Array.from([0x19, 0x02, 0xff]), 0xf1, target);
+}
+
 export function createDmeDtcReadRequest(): Uint8Array {
-  return encodeBmwFastTelegram(Uint8Array.from([0x19, 0x02, 0xff]), 0xf1, 0x12);
+  return createBmwDtcReadRequest(0x12);
 }
 
 /** UDS clearDiagnosticInformation request. Not exposed in the UI yet. */
@@ -29,22 +58,16 @@ function hex(value: number, width: number): string {
   return value.toString(16).padStart(width, "0").toUpperCase();
 }
 
-function descriptionFor(code: string): string {
-  return `BMW DME fault ${code}`;
+function descriptionFor(module: string, code: string): string {
+  return `BMW ${module} fault ${code}`;
 }
 
-/**
- * Parse a positive UDS 0x59 response. The normal layout is:
- * 59 02 status-availability [DTC-hi DTC-mid DTC-lo status]...
- * Some E-series responses omit the availability byte, so both alignments
- * are accepted without inventing a fault when the payload is incomplete.
- */
-export function parseDmeDtcResponse(payload: Uint8Array): BmwDtcScanResult {
+export function parseBmwDtcResponse(payload: Uint8Array, module: BmwDtcModule): BmwDtcScanResult {
   if (payload.length >= 3 && payload[0] === 0x7f) {
-    return { module: "DME", supported: false, dtcs: [], responsePayload: payload, message: `DME rejected DTC read (NRC 0x${hex(payload[2], 2)})` };
+    return { module: module.id, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} rejected DTC read (NRC 0x${hex(payload[2], 2)})` };
   }
   if (payload.length < 2 || payload[0] !== 0x59 || payload[1] !== 0x02) {
-    return { module: "DME", supported: false, dtcs: [], responsePayload: payload, message: "DME returned an unrecognised DTC response" };
+    return { module: module.id, target: module.target, supported: false, dtcs: [], responsePayload: payload, message: `${module.id} returned an unrecognised DTC response` };
   }
 
   const candidates = [3, 2].filter((offset) => (payload.length - offset) >= 4 && (payload.length - offset) % 4 === 0);
@@ -55,21 +78,27 @@ export function parseDmeDtcResponse(payload: Uint8Array): BmwDtcScanResult {
     const status = payload[index + 3];
     if (raw === 0) continue;
     const code = `0x${hex(raw, 6)}`;
-    dtcs.push({ module: "DME", code, status, description: descriptionFor(code) });
+    dtcs.push({ module: module.id, code, status, description: descriptionFor(module.id, code) });
   }
   return {
-    module: "DME",
+    module: module.id,
+    target: module.target,
     supported: true,
     responsePayload: payload,
     dtcs,
-    message: dtcs.length ? `${dtcs.length} DME fault(s) reported` : "DME reported no stored faults",
+    message: dtcs.length ? `${dtcs.length} ${module.id} fault(s) reported` : `${module.id} reported no stored faults`,
   };
 }
 
-export function parseBmwFastDtcFrame(frame: Uint8Array): BmwDtcScanResult | null {
+export function parseBmwFastDtcFrame(frame: Uint8Array, module: BmwDtcModule = BMW_DTC_MODULES[0]): BmwDtcScanResult | null {
   try {
-    return parseDmeDtcResponse(decodeBmwFastTelegram(frame));
+    return parseBmwDtcResponse(decodeBmwFastTelegram(frame), module);
   } catch {
     return null;
   }
+}
+
+/** Backward-compatible DME parser for callers that already have a payload. */
+export function parseDmeDtcResponse(payload: Uint8Array): BmwDtcScanResult {
+  return parseBmwDtcResponse(payload, BMW_DTC_MODULES[0]);
 }
