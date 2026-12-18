@@ -216,8 +216,15 @@ export function useUsbObd(): UsbObdController {
           for (let offset = 0; offset + 5 <= buffer.length; offset += 1) {
             const length = (buffer[offset] & 0x3f) + 4;
             if (offset + length > buffer.length) continue;
-            parsed = parseBmwFastDtcFrame(buffer.slice(offset, offset + length), module);
-            if (parsed) break;
+            const candidate = parseBmwFastDtcFrame(buffer.slice(offset, offset + length), module);
+            // The adapter echoes each request as a complete BMW FAST frame.
+            // Only 58/59 positive responses or 7F negative responses are ECU
+            // results; keep searching past echoed 18 02 FF FF requests.
+            const service = candidate?.responsePayload?.[0];
+            if (candidate && (service === 0x58 || service === 0x59 || service === 0x7f)) {
+              parsed = candidate;
+              break;
+            }
           }
         }
         const result = parsed ?? { module: module.id, target: module.target, supported: false, dtcs: [], message: `${module.id} did not respond` };
