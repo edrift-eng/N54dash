@@ -230,6 +230,11 @@ export function useUsbObd(): UsbObdController {
             // Only 58/59 positive responses or 7F negative responses are ECU
             // results; keep searching past echoed 18 02 FF FF requests.
             const service = candidate?.responsePayload?.[0];
+            const nrc = candidate?.responsePayload?.[2];
+            if (service === 0x7f && nrc === 0x78) {
+              addDiagnostic(`DTC RESULT ${module.id} response pending (NRC 0x78); waiting for final response`);
+              continue;
+            }
             if (candidate && (service === 0x58 || service === 0x59 || service === 0x7f)) {
               parsed = candidate;
               break;
