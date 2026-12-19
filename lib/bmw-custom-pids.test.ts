@@ -17,4 +17,12 @@ describe("BMW custom telemetry mapping", () => {
     const mapped = mapBmwCustomSampleToTelemetry({ manifoldPressure: 120, barometricPressure: 100 });
     expect(mapped.boost).toBeCloseTo(2.9, 2);
   });
+
+  it("maps the DME oil temperature channel into the oil gauge field", () => {
+    expect(mapBmwCustomSampleToTelemetry({ oilTempDme: 103 }).oil).toBe(103);
+  });
+
+  it("uses the alternate oil channel when the primary DME channel is absent", () => {
+    expect(mapBmwCustomSampleToTelemetry({ oilTempAlt: 101 }).oil).toBe(101);
+  });
 });

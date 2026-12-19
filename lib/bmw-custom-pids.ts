@@ -60,6 +60,8 @@ export const BMW_PARAMETER_META: Record<BMWParameterKey, BmwCustomMeta> = {
 /** Convert BMW DME absolute charge pressure into the canonical gauge PSI field. */
 export function mapBmwCustomSampleToTelemetry(sample: Partial<Record<BMWParameterKey, number>>, ambientKpa = 101.3): Partial<TelemetrySnapshot> {
   const telemetry: Partial<TelemetrySnapshot> = { ...sample };
+  const oil = sample.oilTempDme ?? sample.oilTempAlt;
+  if (Number.isFinite(oil)) telemetry.oil = oil;
   const absolute = sample.boostPressureAbs;
   const ambient = sample.barometricPressure ?? ambientKpa;
   if (Number.isFinite(absolute) && Number.isFinite(ambient)) {
