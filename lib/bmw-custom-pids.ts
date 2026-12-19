@@ -1,5 +1,6 @@
 import { decodeBmwFastTelegram, encodeBmwFastTelegram } from "./kdcan-telegram";
 import type { LiveReader, LiveWriter } from "./bmw-live-telemetry";
+import type { TelemetrySnapshot } from "./n54-data";
 
 export type BMWParameterKey =
   | "boostPressureAbs" | "boostSetpoint" | "manifoldPressure" | "barometricPressure"
@@ -55,6 +56,19 @@ export const BMW_PARAMETER_META: Record<BMWParameterKey, BmwCustomMeta> = {
   wheelSpeedRr: { label: "Wheel Speed RR", unit: "km/h", min: -20, max: 300, precision: 1, note: "DSC rear-right wheel speed" },
   ambientTemp: { label: "Ambient Temp", unit: "°C", min: -40, max: 90, precision: 0, note: "KOMBI ambient temperature" },
 };
+
+/** Convert BMW DME absolute charge pressure into the canonical gauge PSI field. */
+export function mapBmwCustomSampleToTelemetry(sample: Partial<Record<BMWParameterKey, number>>, ambientKpa = 101.3): Partial<TelemetrySnapshot> {
+  const telemetry: Partial<TelemetrySnapshot> = { ...sample };
+  const absolute = sample.boostPressureAbs;
+  const ambient = sample.barometricPressure ?? ambientKpa;
+  if (Number.isFinite(absolute) && Number.isFinite(ambient)) {
+    telemetry.boost = ((absolute as number) - (ambient as number)) * 0.1450377;
+  } else if (Number.isFinite(sample.manifoldPressure) && Number.isFinite(ambient)) {
+    telemetry.boost = ((sample.manifoldPressure as number) - (ambient as number)) * 0.1450377;
+  }
+  return telemetry;
+}
 
 type Signal = { key: BMWParameterKey; did: number; eax: number; bix: number; len: number; div?: number; mul?: number; add?: number; signed?: boolean };
 
